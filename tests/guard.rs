@@ -299,6 +299,21 @@ fn dotted_key_in_config_file() {
 }
 
 #[test]
+fn config_toml_with_byte_order_mark() {
+    // Cargo reads config files that start with a UTF-8 BOM (U+FEFF).
+    let d = Dirs::new("file-bom");
+    let file = d.write(
+        &d.start,
+        ".cargo/config.toml",
+        &format!("\u{feff}{BUILD_TABLE}"),
+    );
+    assert_eq!(
+        d.find(&["build"], &[]),
+        Some(WrapperSource::ConfigFile(file))
+    );
+}
+
+#[test]
 fn config_toml_in_cargo_home() {
     let d = Dirs::new("file-home");
     let file = d.write(&d.cargo_home, "config.toml", BUILD_TABLE);
@@ -372,6 +387,11 @@ fn key_under_build_table() {
     assert!(config_sets_wrapper(
         "[build]\nrustc-workspace-wrapper='/w'\n"
     ));
+}
+
+#[test]
+fn key_under_build_table_after_byte_order_mark() {
+    assert!(config_sets_wrapper(&format!("\u{feff}{BUILD_TABLE}")));
 }
 
 #[test]
