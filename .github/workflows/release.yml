@@ -10,7 +10,6 @@ env:
 jobs:
   publish:
     runs-on: ubuntu-latest
-    # Must match the environment set in the crate's Trusted Publishing settings on crates.io.
     environment: release
     permissions:
       id-token: write
