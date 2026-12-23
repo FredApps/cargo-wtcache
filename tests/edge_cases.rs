@@ -1,11 +1,11 @@
-//! Spec section 4 (and launcher rules 2.3, 2.4): outside git, missing git, an existing
-//! workspace wrapper, and an awkward cache path.
+//! Spec section 4 (and launcher rules 2.3, 2.4, 2.7): outside git, git errors, the main
+//! clone's name, an existing workspace wrapper, and awkward cache paths.
 
 mod harness;
 
 use harness::*;
 use std::ffi::OsStr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 // ---- outside git ----------------------------------------------------------------------
 
@@ -71,6 +71,35 @@ fn missing_git_is_a_clear_error() {
     assert!(!repo.a.join("target").exists(), "cargo must not run\n{out}");
 }
 
+/// A `git` that fails with something other than "not a git repository".
+const FAILING_GIT: &str = r#"fn main() {
+    eprintln!("fatal: unable to read index file");
+    std::process::exit(128);
+}
+"#;
+
+#[test]
+fn git_failing_for_another_reason_is_a_clear_error() {
+    let sb = Sandbox::new("git-fails");
+    let plain = sb.root.join("plain");
+    write_plain_package(&plain, "plain");
+    let bin = sb.root.join("bin");
+    sb.compile_program(&bin, "git", FAILING_GIT);
+    let fake_cargo = sb.fake_cargo(&bin);
+
+    let out = run(sb
+        .tool_command(&plain, ["build"])
+        .env("PATH", path_with_first(&bin))
+        .env("CARGO", &fake_cargo))
+    .failure();
+    let message = out.stderr.replace(&*sb.root.to_string_lossy(), "");
+    assert!(message.to_lowercase().contains("git"), "{out}");
+    assert!(
+        !was_run(&fake_cargo),
+        "must not pass through to cargo\n{out}"
+    );
+}
+
 #[test]
 fn cargo_from_the_cargo_env_var_that_cannot_start_is_a_clear_error() {
     let repo = FakeRepo::new("cargo-missing");
@@ -111,6 +140,62 @@ fn toolchain_override_runs_cargo_from_path_not_the_cargo_env_var() {
             "{recorded:#?}"
         );
     }
+}
+
+// ---- the main clone names the repo folder --------------------------------------------
+
+/// Runs a shared build in `worktree` with `fake_cargo` as `$CARGO` and returns the worktree's
+/// `<cache>/<repo-key>`.
+fn repo_dir_of(sb: &Sandbox, fake_cargo: &Path, worktree: &Path) -> PathBuf {
+    run(sb
+        .tool_command(worktree, ["build"])
+        .env("CARGO", fake_cargo))
+    .success();
+    take_recorded_args(fake_cargo);
+    entry_for(&sb.cache, worktree).repo_dir().to_path_buf()
+}
+
+/// `repo_dir` is named `<main clone folder name>-<16 lowercase hex digits>`.
+fn assert_named_after(repo_dir: &Path, main_clone: &Path) {
+    let name = repo_dir.file_name().unwrap().to_str().unwrap();
+    let prefix = format!("{}-", main_clone.file_name().unwrap().to_str().unwrap());
+    let hash = name
+        .strip_prefix(&prefix)
+        .unwrap_or_else(|| panic!("{name} is not named after {}", main_clone.display()));
+    assert!(
+        hash.len() == 16 && hash.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f')),
+        "{name}"
+    );
+}
+
+#[test]
+fn repo_folder_is_named_after_the_main_clone_from_every_worktree() {
+    // The common dir is `<main clone>/.git`: the main clone is its parent.
+    let repo = FakeRepo::new("main-clone-name");
+    let sb = &repo.sandbox;
+    let fake_cargo = sb.fake_cargo(&sb.root.join("bin"));
+
+    let from_a = repo_dir_of(sb, &fake_cargo, &repo.a);
+    let from_b = repo_dir_of(sb, &fake_cargo, &repo.b);
+    assert_eq!(from_a, from_b);
+    assert_named_after(&from_a, &repo.a);
+}
+
+#[test]
+fn repo_folder_of_a_bare_repo_is_named_after_the_bare_repo() {
+    // The common dir is the bare repo itself (not named `.git`): it is the main clone.
+    let repo = FakeRepo::new("main-clone-bare");
+    let sb = &repo.sandbox;
+    let bare = sb.root.join("bare.git");
+    let worktree = sb.root.join("wt-c");
+    sb.git(&sb.root, &["clone", "-q", "--bare", "repo", "bare.git"]);
+    sb.git(
+        &bare,
+        &["worktree", "add", "-q", worktree.to_str().unwrap()],
+    );
+    let fake_cargo = sb.fake_cargo(&sb.root.join("bin"));
+
+    assert_named_after(&repo_dir_of(sb, &fake_cargo, &worktree), &bare);
 }
 
 // ---- an existing workspace wrapper ----------------------------------------------------
@@ -230,4 +315,97 @@ fn cache_path_with_a_space_and_a_single_quote_works_end_to_end() {
     assert!(b_entry.dir.starts_with(&sb.cache));
     assert!(b_entry.clippy_wrapper().exists());
     assert!(has_files(&b_entry.shared_build_dir()));
+}
+
+#[cfg(unix)]
+#[test]
+fn cache_path_with_a_backslash_and_a_double_quote_reaches_cargo_as_valid_toml() {
+    // Both are legal in Unix file names (Windows paths can't hold `"`).
+    let repo = FakeRepo::in_sandbox(Sandbox::with_cache_name("cache-toml", r#"cache\dir "q""#));
+    let sb = &repo.sandbox;
+    sb.require_clippy();
+    let fake_cargo = sb.fake_cargo(&sb.root.join("bin"));
+
+    for subcommand in ["build", "clippy"] {
+        run(sb
+            .tool_command(&repo.a, [subcommand])
+            .env("CARGO", &fake_cargo))
+        .success();
+        let recorded = take_recorded_args(&fake_cargo);
+        let entry = entry_for(&sb.cache, &repo.a);
+        let wrapper = match subcommand {
+            "build" => entry.rustc_wrapper(),
+            _ => entry.clippy_wrapper(),
+        };
+        for (key, path) in [
+            ("build.build-dir", entry.shared_build_dir()),
+            ("build.rustc-workspace-wrapper", wrapper),
+        ] {
+            let value = config_value(&recorded, key);
+            assert_eq!(
+                decode_basic_string(&value).as_deref(),
+                Some(path.to_str().unwrap()),
+                "{key}={value} must be a TOML basic string holding the path"
+            );
+        }
+    }
+
+    // And real cargo accepts them.
+    let out = sb.tool(&repo.a, ["run"]).success();
+    assert!(out.stdout.contains(&value_line(VALUE_A)), "{out}");
+    assert!(has_files(&entry_for(&sb.cache, &repo.a).shared_build_dir()));
+}
+
+/// The value of the one `--config <key>=<value>` pair in `args`.
+fn config_value(args: &[String], key: &str) -> String {
+    let prefix = format!("{key}=");
+    let values: Vec<&str> = args
+        .windows(2)
+        .filter(|pair| pair[0] == "--config")
+        .filter_map(|pair| pair[1].strip_prefix(&prefix))
+        .collect();
+    assert_eq!(
+        values.len(),
+        1,
+        "expected one --config {key}=...: {args:#?}"
+    );
+    values[0].to_owned()
+}
+
+/// Decodes `literal` as a TOML 1.0 basic string (`"..."` with backslash escapes); `None` if
+/// it isn't one.
+fn decode_basic_string(literal: &str) -> Option<String> {
+    let body = literal.strip_prefix('"')?.strip_suffix('"')?;
+    let mut decoded = String::new();
+    let mut chars = body.chars();
+    while let Some(c) = chars.next() {
+        decoded.push(match c {
+            '\\' => match chars.next()? {
+                'b' => '\u{8}',
+                't' => '\t',
+                'n' => '\n',
+                'f' => '\u{c}',
+                'r' => '\r',
+                '"' => '"',
+                '\\' => '\\',
+                'u' => unicode_escape(&mut chars, 4)?,
+                'U' => unicode_escape(&mut chars, 8)?,
+                _ => return None,
+            },
+            // An unescaped quote ends the string early; control characters other than tab must
+            // be escaped.
+            '"' | '\0'..='\u{8}' | '\u{a}'..='\u{1f}' | '\u{7f}' => return None,
+            c => c,
+        });
+    }
+    Some(decoded)
+}
+
+/// The character named by the next `digits` hex digits of a `\u`/`\U` escape.
+fn unicode_escape(chars: &mut std::str::Chars, digits: usize) -> Option<char> {
+    let hex: String = chars.by_ref().take(digits).collect();
+    if hex.len() != digits || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    char::from_u32(u32::from_str_radix(&hex, 16).ok()?)
 }

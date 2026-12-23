@@ -1,6 +1,6 @@
 //! Spec section 4: clippy through the tool.
 //!
-//! Every test here needs clippy installed for the toolchain (`rustup component add clippy`);
+//! Most tests here need clippy installed for the toolchain (`rustup component add clippy`);
 //! `require_clippy` fails with that message when it isn't.
 
 mod harness;
@@ -64,6 +64,51 @@ fn clippy_missing_from_the_sysroot_of_rustc_env_var_is_a_clear_error() {
     assert!(out.stderr.contains("rustup component add clippy"), "{out}");
     assert!(!repo.a.join("target").exists(), "cargo must not run\n{out}");
 }
+
+#[test]
+fn toolchain_override_reaches_the_sysroot_query() {
+    // The real clippy-driver must come from the requested toolchain's sysroot.
+    let repo = FakeRepo::new("clippy-toolchain-sysroot");
+    let sb = &repo.sandbox;
+    let path_cargo = sb.fake_cargo(&sb.root.join("path-bin"));
+    // A sysroot with a clippy-driver, so the launcher goes on to run (the fake) cargo.
+    let sysroot = sb.root.join("sysroot");
+    write(&sysroot.join("bin").join(format!("clippy-driver{EXE}")), "");
+    let source = format!(
+        "{RECORD_ARGS}\nfn main() {{\n    record_args();\n    println!(\"{{}}\", {});\n}}\n",
+        rust_literal(&sysroot)
+    );
+    let fake_rustc = sb.compile_program(&sb.root.join("programs"), "fake-rustc", &source);
+
+    run(sb
+        .tool_command(&repo.a, ["+sometc", "clippy"])
+        .env("PATH", path_with_first(path_cargo.parent().unwrap()))
+        .env("RUSTC", &fake_rustc))
+    .success();
+
+    assert_eq!(
+        take_recorded_args(&fake_rustc),
+        ["+sometc", "--print", "sysroot"]
+    );
+    let cargo_args = take_recorded_args(&path_cargo);
+    assert_eq!(
+        cargo_args.first().map(String::as_str),
+        Some("+sometc"),
+        "{cargo_args:#?}"
+    );
+}
+
+/// `record_args()`: writes the program's args, one per line, where `take_recorded_args`
+/// reads them (`<own path without extension>.args`).
+const RECORD_ARGS: &str = r#"fn record_args() {
+    use std::io::Write;
+    let record = std::env::current_exe().unwrap().with_extension("args");
+    let mut file = std::fs::File::create(record).unwrap();
+    for arg in std::env::args_os().skip(1) {
+        writeln!(file, "{}", arg.to_string_lossy()).unwrap();
+    }
+}
+"#;
 
 #[test]
 fn clippy_version_prints_clippys_version() {
