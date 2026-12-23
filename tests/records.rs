@@ -406,6 +406,9 @@ fn invalid_generation_is_rejected() {
         "0x1",
         "g1",
         "1\n2\n",
+        // `str::parse::<u32>` accepts a leading `+`; the spec allows digits only.
+        "+1",
+        " +0\n",
     ] {
         assert_eq!(parse_generation(contents), None, "{contents:?}");
     }

@@ -219,12 +219,15 @@ fn invalid_generation_is_a_clear_error_and_cargo_does_not_run() {
     let target = repo.a.join("target");
     fs::remove_dir_all(&target).unwrap();
 
-    write(&entry.generation_file(), "two\n");
-    let out = sb.tool(&repo.a, ["build"]).failure();
+    // `+1` would pass `str::parse::<u32>`, so it guards the digits-only rule end to end.
+    for contents in ["two\n", "+1\n"] {
+        write(&entry.generation_file(), contents);
+        let out = sb.tool(&repo.a, ["build"]).failure();
 
-    assert!(out.stderr.contains("cargo-wtcache:"), "{out}");
-    assert!(out.stderr.contains("generation"), "{out}");
-    assert!(!target.exists(), "cargo must not run\n{out}");
+        assert!(out.stderr.contains("cargo-wtcache:"), "{contents:?}\n{out}");
+        assert!(out.stderr.contains("generation"), "{contents:?}\n{out}");
+        assert!(!target.exists(), "cargo must not run\n{out}");
+    }
 }
 
 #[test]

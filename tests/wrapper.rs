@@ -5,6 +5,7 @@
 mod harness;
 
 use harness::*;
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -308,4 +309,109 @@ fn clippy_driver_copy_redirects_incremental_and_records_the_unit() {
         fs::read_to_string(worktree_folder.join("units")).unwrap(),
         "tiny\t-fedcba9876543210\t/o\t\n"
     );
+}
+
+/// Folders a copy may sit in that are not `g<N>`, relative to a per-case root. The last
+/// case nests a non-`g<N>` folder inside a real `g<N>` one, so taking "two folders up" would
+/// still land in a worktree folder.
+const NOT_GENERATION_FOLDERS: &[&str] = &[
+    "wt/0123456789abcdef/bin",
+    "x/g",
+    "x/gabc",
+    "x/g-1",
+    "x/g+1",
+    "x/g1x",
+    "wt/0123456789abcdef/g1/nested",
+];
+
+/// Every path under `dir`, so a run that creates anything at any depth shows up as a diff.
+fn tree(dir: &Path) -> BTreeSet<PathBuf> {
+    let mut paths = BTreeSet::new();
+    for entry in fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            paths.extend(tree(&path));
+        }
+        paths.insert(path);
+    }
+    paths
+}
+
+/// Args that make a managed copy both redirect and record, so a stray copy doing either
+/// is caught.
+fn recordable_args(sb: &Sandbox) -> Vec<String> {
+    vec![
+        "--crate-name".to_owned(),
+        "tiny".to_owned(),
+        "-C".to_owned(),
+        "extra-filename=-0123456789abcdef".to_owned(),
+        "--out-dir".to_owned(),
+        text(&sb.root.join("shared").join("deps")).to_owned(),
+        "-C".to_owned(),
+        format!(
+            "incremental={}",
+            text(&sb.root.join("shared").join("incremental"))
+        ),
+        format!(
+            "-Cincremental={}",
+            text(&sb.root.join("shared").join("incremental"))
+        ),
+    ]
+}
+
+#[test]
+fn rustc_copy_outside_a_generation_folder_only_runs_the_compiler() {
+    let sb = Sandbox::new("wrapper-rustc-stray");
+    let compiler = sb.fake_cargo(&sb.root.join("compiler"));
+    let strays = sb.root.join("strays");
+    let copies: Vec<PathBuf> = NOT_GENERATION_FOLDERS
+        .iter()
+        .enumerate()
+        .map(|(case, folder)| install_copy_in(&strays.join(case.to_string()).join(folder), "rustc"))
+        .collect();
+    let args = recordable_args(&sb);
+    let before = tree(&strays);
+
+    for copy in copies {
+        run(sb
+            .command(&copy, &sb.root)
+            .arg(&compiler)
+            .args(&args)
+            .env("OUT_DIR", sb.root.join("shared").join("out")))
+        .success();
+        assert_eq!(take_recorded_args(&compiler), args, "{}", copy.display());
+        assert_eq!(tree(&strays), before, "{}", copy.display());
+    }
+    assert!(!sb.root.join("shared").exists());
+}
+
+#[test]
+fn clippy_driver_copy_outside_a_generation_folder_only_runs_the_driver() {
+    let sb = Sandbox::new("wrapper-clippy-stray");
+    let driver = sb.fake_cargo(&sb.root.join("driver"));
+    let rustc = sb.real_rustc();
+    let strays = sb.root.join("strays");
+    let copies: Vec<PathBuf> = NOT_GENERATION_FOLDERS
+        .iter()
+        .enumerate()
+        .map(|(case, folder)| {
+            install_copy_in(&strays.join(case.to_string()).join(folder), "clippy-driver")
+        })
+        .collect();
+    let args = recordable_args(&sb);
+    let mut expected = vec![text(&rustc).to_owned()];
+    expected.extend(args.iter().cloned());
+    let before = tree(&strays);
+
+    for copy in copies {
+        run(sb
+            .command(&copy, &sb.root)
+            .arg(&rustc)
+            .args(&args)
+            .env("CARGO_WTCACHE_CLIPPY_DRIVER", &driver))
+        .success();
+        assert_eq!(take_recorded_args(&driver), expected, "{}", copy.display());
+        assert_eq!(tree(&strays), before, "{}", copy.display());
+    }
+    assert!(!sb.root.join("shared").exists());
 }
