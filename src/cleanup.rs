@@ -98,7 +98,9 @@ pub(crate) fn prune(root: &Path) -> String {
             if entries(&worktree).all(|entry| entry.ends_with(PATH_FILE)) {
                 freed += remove(&worktree);
             }
-            worktrees += 1;
+            if !worktree.exists() {
+                worktrees += 1;
+            }
         }
         if entries(&all_worktrees).next().is_none() {
             freed += remove(&repo);
@@ -150,7 +152,12 @@ fn remove(path: &Path) -> u64 {
         let freed = entries(path).map(|entry| remove(&entry)).sum();
         let _ = fs::remove_dir(path);
         freed
-    } else if fs::remove_file(path).is_ok() {
+    // Windows sees a directory link or junction as a link but deletes it only with `remove_dir`,
+    // which removes the link, never its target.
+    } else if fs::remove_file(path)
+        .or_else(|_| fs::remove_dir(path))
+        .is_ok()
+    {
         metadata.len()
     } else {
         0
