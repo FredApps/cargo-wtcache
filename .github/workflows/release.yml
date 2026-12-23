@@ -8,7 +8,11 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
   publish:
+    needs: ci
     runs-on: ubuntu-latest
     environment: release
     permissions:
@@ -17,11 +21,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy
       - name: Check the tag matches Cargo.toml
         run: test "${GITHUB_REF_NAME#v}" = "$(cargo pkgid | sed 's/.*[#@]//')"
-      - run: cargo test --no-fail-fast
       - uses: rust-lang/crates-io-auth-action@v1
         id: auth
       - run: cargo publish
