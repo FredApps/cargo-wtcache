@@ -357,6 +357,7 @@ fn cache_path_with_a_backslash_and_a_double_quote_reaches_cargo_as_valid_toml() 
 }
 
 /// The value of the one `--config <key>=<value>` pair in `args`.
+#[cfg(unix)]
 fn config_value(args: &[String], key: &str) -> String {
     let prefix = format!("{key}=");
     let values: Vec<&str> = args
@@ -374,6 +375,7 @@ fn config_value(args: &[String], key: &str) -> String {
 
 /// Decodes `literal` as a TOML 1.0 basic string (`"..."` with backslash escapes); `None` if
 /// it isn't one.
+#[cfg(unix)]
 fn decode_basic_string(literal: &str) -> Option<String> {
     let body = literal.strip_prefix('"')?.strip_suffix('"')?;
     let mut decoded = String::new();
@@ -402,6 +404,7 @@ fn decode_basic_string(literal: &str) -> Option<String> {
 }
 
 /// The character named by the next `digits` hex digits of a `\u`/`\U` escape.
+#[cfg(unix)]
 fn unicode_escape(chars: &mut std::str::Chars, digits: usize) -> Option<char> {
     let hex: String = chars.by_ref().take(digits).collect();
     if hex.len() != digits || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
