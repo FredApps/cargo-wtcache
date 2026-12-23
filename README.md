@@ -1,46 +1,80 @@
 # cargo-wtcache
 
-Share one Cargo build cache safely across all git worktrees of a repo.
+[![crates.io](https://img.shields.io/crates/v/cargo-wtcache.svg)](https://crates.io/crates/cargo-wtcache)
+[![CI](https://github.com/nazar-gavrylyk/cargo-wtcache/actions/workflows/ci.yml/badge.svg)](https://github.com/nazar-gavrylyk/cargo-wtcache/actions/workflows/ci.yml)
+[![license](https://img.shields.io/crates/l/cargo-wtcache.svg)](#license)
 
-> **Status:** under development, not released yet.
+Share one Cargo build cache safely across all git worktrees of a repo. Dependencies build once; each worktree's own crates stay separate, so a build is never stale.
 
-## Why
-
-With several git worktrees of one Rust repo, each worktree's own `target/` rebuilds every dependency. One shared build dir is unsafe: Cargo tracks the repo's own crates by relative path and file time, so a worktree can silently reuse another worktree's stale build. sccache can't cache build scripts or proc-macros, so it doesn't close the gap.
-
-`cargo wtcache` keeps one build cache per repo. Dependencies build once and are shared by every worktree; the repo's own crates get a separate build per worktree, so builds are never stale. Final outputs stay in each worktree's normal `./target`, and your own target-dir settings are kept.
-
-## Usage
+## Quick start
 
 ```sh
 cargo install cargo-wtcache
-cargo wtcache build        # any cargo command and arguments
-cargo wtcache clean        # rebuild this worktree's crates and delete their data
-cargo wtcache prune        # delete data of worktrees that no longer exist
+cargo wtcache build          # instead of `cargo build`; any cargo arguments work
 ```
 
-- **Shared cache:** `build`, `check`, `test`, `run`, `bench`, `doc`, `clippy`.
-- **Own folder per worktree:** anything else (`nextest`, `fix`, `miri`, `clippy --fix`, other subcommands). Slower, never stale.
-- Outside git it passes straight through to plain cargo. Works in any checkout, the main clone included.
-- Cache location: `CARGO_WTCACHE_DIR`, otherwise the OS cache folder.
+Use it the same way in every worktree: the first one builds the dependencies, the others reuse them.
+
+Tip: `alias cw='cargo wtcache'`, then `cw test`, `cw clippy`, `cw run`.
+
+## Why
+
+Each worktree's own `target/` rebuilds every dependency. Pointing all worktrees at one shared build dir is unsafe: Cargo tracks the repo's own crates by relative path and file time, so a worktree can silently reuse another worktree's stale build. sccache doesn't close the gap: it can't cache build scripts or proc-macros.
+
+On a 721-crate workspace (one machine, dev profile):
+
+| | Time | Crates compiled |
+|---|---|---|
+| First worktree, cold | 957s | 721 |
+| Second worktree | 154s | 31 (its own crates only) |
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `cargo wtcache <cargo command> [args]` | Runs cargo with the shared cache |
+| `cargo wtcache clean` | Deletes this worktree's own builds, incremental data and temp files; shared dependencies stay |
+| `cargo wtcache prune` | Deletes the data of worktrees that no longer exist |
+
+Which commands share the cache:
+
+- **Shared:** `build`, `check`, `test`, `run`, `bench`, `doc`, `clippy` (and `b`, `c`, `t`, `r`, `d`).
+- **Separate folder per worktree:** everything else (`nextest`, `fix`, `miri`, `clippy --fix`, other subcommands). Slower, never stale.
+- **Straight to cargo:** `--version`, `--help`, and any run outside a git repo.
+
+Final outputs stay in each worktree's normal `./target`; your own target-dir settings are kept. Works in any checkout, the main clone included.
+
+## How it works
+
+One build dir per repo is passed to cargo with `--config build.build-dir=...`. Each worktree also gets its own `build.rustc-workspace-wrapper` (a copy of this tool at a per-worktree path). Cargo hashes the wrapper path into the build of workspace crates only, so dependencies are shared and the repo's own crates get a separate build per worktree.
+
+## Where the data lives
+
+`$CARGO_WTCACHE_DIR` if set, otherwise `cargo-wtcache` inside the OS cache folder: `$XDG_CACHE_HOME` or `~/.cache` on Linux, `~/Library/Caches` on macOS, `%LOCALAPPDATA%` on Windows. One folder per repo:
+
+- `<repo>/build/`: the shared build dir.
+- `<repo>/wt/<id>/`: one worktree's incremental data, temp files and wrapper copy.
+
+Shared dependency builds are never deleted automatically: every toolchain update or `Cargo.lock` change adds a new set. Deleting `<repo>/build` (or the whole cache folder) is always safe and costs one dependency rebuild.
 
 ## Known limits
 
-- Needs Cargo 1.91 or newer (`build.build-dir`).
+- Needs Cargo 1.91 or newer (`build.build-dir`). Tested on Linux, macOS and Windows.
 - **One lock per profile:** while one worktree compiles, the others wait. A dependency rebuild after a `Cargo.lock` change blocks every worktree for its whole duration. Tests release the lock while they run.
 - Path dependencies inside a worktree but excluded from the workspace are shared and can go stale.
-- It relies on how Cargo hashes the workspace wrapper path, which isn't documented and could change in a future Cargo.
+- Relies on how Cargo hashes the workspace wrapper path, which isn't documented and could change in a future Cargo.
 - Keep the cache and the worktrees on the same filesystem: Cargo hardlinks outputs into `./target` and copies them otherwise.
 - Refuses to run if you already set a workspace wrapper (`RUSTC_WORKSPACE_WRAPPER` or `build.rustc-workspace-wrapper`).
-- Shared dependency builds are never deleted automatically: every toolchain update or `Cargo.lock` change adds a new set. Deleting `<cache>/<repo>/build` (or the whole cache folder) is always safe and costs one dependency rebuild.
 - When a rustc command line is too long, Cargo passes the arguments in an `@file`. Crates built that way aren't recorded, so `clean` and `prune` can't delete their data (deleting the cache folder still works). Builds stay correct.
 
 ## Compared with other tools
 
-- **[cargo-berth](https://crates.io/crates/cargo-berth):** keeps a pool of build-dir slots seeded copy-on-write. Active worktrees don't share dependency builds; cargo-wtcache shares them while keeping each worktree's own crates separate.
-- **[cargo-worktree](https://crates.io/crates/cargo-worktree):** isolates `target/` per worktree, the opposite trade-off.
-- **sccache:** caches compiler calls, but not build scripts or proc-macros, and crates depending on outputs that differ per worktree miss.
-- **Cargo's planned shared cache:** experimental, and its first version leaves out build scripts and proc-macros.
+| Tool | Approach | Difference |
+|---|---|---|
+| [cargo-berth](https://crates.io/crates/cargo-berth) | Pool of build-dir slots, seeded copy-on-write | Active worktrees don't share dependency builds |
+| [cargo-worktree](https://crates.io/crates/cargo-worktree) | Separate `target/` per worktree | The opposite trade-off: nothing shared |
+| sccache | Caches compiler calls | Misses build scripts, proc-macros and crates whose inputs differ per worktree |
+| Cargo's planned shared cache | Built into Cargo | Experimental; first version leaves out build scripts and proc-macros |
 
 ## License
 
