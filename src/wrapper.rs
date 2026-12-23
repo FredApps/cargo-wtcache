@@ -17,6 +17,13 @@ const TARGET_TMPDIR_VAR: &str = "CARGO_TARGET_TMPDIR";
 pub fn rustc(args: &[OsString]) -> Never {
     let (rustc, rustc_args) = split_rustc(args)?;
     let mut cmd = Command::new(rustc);
+    // Windows looks a bare program name up in the running executable's directory before PATH,
+    // so Cargo's `rustc` would find this wrapper copy itself. Std searches the child's PATH
+    // first when it is set explicitly.
+    #[cfg(windows)]
+    if let Some(path) = env::var_os("PATH") {
+        cmd.env("PATH", path);
+    }
     prepare(&mut cmd, rustc_args)?;
     exec(cmd)
 }

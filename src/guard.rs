@@ -82,8 +82,9 @@ fn config_file_wrapper(
 ) -> Option<WrapperSource> {
     let mut files = Vec::new();
     for dir in start_dir.ancestors() {
-        files.push(dir.join(".cargo/config.toml"));
-        files.push(dir.join(".cargo/config"));
+        let cargo_dir = dir.join(".cargo");
+        files.push(cargo_dir.join("config.toml"));
+        files.push(cargo_dir.join("config"));
         if Some(dir) == ceiling {
             break;
         }
