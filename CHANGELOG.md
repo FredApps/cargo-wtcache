@@ -5,6 +5,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-23
+
 ### Changed
 
 - `cargo wtcache clean` also deletes the worktree's separate build folder; the next `nextest`, `fix` or `clippy --fix` run there rebuilds its dependencies.
