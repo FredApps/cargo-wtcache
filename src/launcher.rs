@@ -13,7 +13,12 @@ pub fn launch(args: &[OsString]) -> Never {
     match route.class {
         Class::PassThrough => exec(plain_cargo(&route)),
         Class::Shared | Class::Clippy | Class::Isolated => run_cargo(&route),
-        Class::Clean | Class::Prune | Class::Usage | Class::UsageError => {
+        Class::Clean
+        | Class::Prune
+        | Class::Usage
+        | Class::UsageError
+        | Class::Version
+        | Class::Help => {
             println!("{}", own_command(&route)?);
             std::process::exit(0)
         }
@@ -52,6 +57,8 @@ fn own_command(route: &Route) -> Result<String> {
         Class::Clean => clean(route),
         Class::Prune => Ok(cleanup::prune(&cache_root(&current_dir()?)?)),
         Class::Usage => Ok(usage(name)),
+        Class::Version => Ok(VERSION_LINE.to_owned()),
+        Class::Help => Ok(HELP.to_owned()),
         _ => Err(Error::new(format_args!(
             "`{}` takes no arguments; {}",
             name.display(),
@@ -59,6 +66,22 @@ fn own_command(route: &Route) -> Result<String> {
         ))),
     }
 }
+
+const VERSION_LINE: &str = concat!("cargo-wtcache ", env!("CARGO_PKG_VERSION"));
+
+const HELP: &str = concat!(
+    "cargo-wtcache ",
+    env!("CARGO_PKG_VERSION"),
+    "
+Share one Cargo build cache safely across all git worktrees of a repo.
+
+Usage:
+  cargo wtcache <cargo command> [args]   run cargo with the shared cache
+  cargo wtcache clean                    delete this worktree's own build outputs from the cache
+  cargo wtcache prune                    delete the cached data of worktrees that no longer exist
+
+Cache location: $CARGO_WTCACHE_DIR, otherwise the OS cache folder."
+);
 
 fn usage(command: &OsStr) -> String {
     let purpose = if command == "clean" {

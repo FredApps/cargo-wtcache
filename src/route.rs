@@ -17,6 +17,10 @@ pub enum Class {
     Usage,
     /// Own commands take no arguments; refused before anything is deleted.
     UsageError,
+    /// A lone `--version`; any other arg makes it cargo's.
+    Version,
+    /// A lone `--help`; any other arg makes it cargo's.
+    Help,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,6 +41,8 @@ const SHARED: &[&str] = &[
 ];
 const OWN_COMMANDS: &[&str] = &["clean", "prune"];
 const PASS_THROUGH: &[&str] = &["--version", "-V", "--help", "-h"];
+const VERSION_FLAGS: &[&str] = &["--version", "-V"];
+const HELP_FLAGS: &[&str] = &["--help", "-h"];
 const BOOL_GLOBALS: &[&str] = &[
     "--verbose",
     "-q",
@@ -60,6 +66,8 @@ pub fn route(args: &[OsString]) -> Route {
     let subcommand = prefix.subcommand.map(|i| args[i].clone());
 
     let class = match &subcommand {
+        _ if is_lone_flag(args, VERSION_FLAGS) => Class::Version,
+        _ if is_lone_flag(args, HELP_FLAGS) => Class::Help,
         _ if prefix.pass_through => Class::PassThrough,
         Some(sub) if OWN_COMMANDS.iter().any(|s| sub == *s) => own_command_class(sub, rest),
         _ if suffix.pass_through => Class::PassThrough,
@@ -85,9 +93,13 @@ fn own_command_class(sub: &OsStr, rest: &[OsString]) -> Class {
     match rest {
         [] if sub == "clean" => Class::Clean,
         [] => Class::Prune,
-        [help] if help == "--help" || help == "-h" => Class::Usage,
+        [_] if is_lone_flag(rest, HELP_FLAGS) => Class::Usage,
         _ => Class::UsageError,
     }
+}
+
+fn is_lone_flag(args: &[OsString], flags: &[&str]) -> bool {
+    matches!(args, [arg] if flags.iter().any(|f| arg == *f))
 }
 
 /// Index of the subcommand in `args` (`wtcache` already dropped).
