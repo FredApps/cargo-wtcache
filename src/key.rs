@@ -24,6 +24,19 @@ pub fn repo_key(main_clone: &Path) -> String {
     }
 }
 
+/// Matches what `repo_key` and `standalone_key` produce.
+pub fn is_repo_key(name: &str) -> bool {
+    let is_hash = |s: &str| {
+        s.len() == 16
+            && s.bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    };
+    match name.rsplit_once('-') {
+        Some((_, hash)) => is_hash(hash),
+        None => is_hash(name),
+    }
+}
+
 pub fn worktree_id(worktree_root: &Path) -> String {
     hash_path(worktree_root)
 }

@@ -6,13 +6,15 @@ use crate::layout::{
     is_generation_dir, worktree_dir,
 };
 use crate::records::{UnitRecord, parse_units};
-use crate::{Error, Result, cache};
+use crate::{Error, Result, cache, key};
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 /// Records are plain text anyone can edit, so a path must lie strictly inside the build dir.
 /// `..` is refused before making the path absolute, which on Windows would resolve it.
+/// Lexical on purpose: Cargo puts no links in the build dir, so a link there is the user's own
+/// (e.g. a folder moved to another disk) and deleting through it is intended.
 pub fn may_delete(path: &Path, build_dir: &Path) -> bool {
     if path.components().any(|c| c == Component::ParentDir) {
         return false;
@@ -38,6 +40,15 @@ pub fn is_dead(worktree_dir: &Path) -> bool {
         Ok(path) if !path.is_empty() => matches!(Path::new(&path).try_exists(), Ok(false)),
         _ => false,
     }
+}
+
+/// `CARGO_WTCACHE_DIR` is used as-is, so a misconfigured root may hold the user's own folders.
+pub fn is_repo_folder(dir: &Path) -> bool {
+    dir.file_name()
+        .and_then(OsStr::to_str)
+        .is_some_and(key::is_repo_key)
+        && dir.join(BUILD_DIR).is_dir()
+        && dir.join(WORKTREES_DIR).is_dir()
 }
 
 pub(crate) fn clean(root: &Path, repo_key: &str, worktree_id: &str) -> Result<String> {
@@ -74,14 +85,19 @@ pub(crate) fn clean(root: &Path, repo_key: &str, worktree_id: &str) -> Result<St
 
 pub(crate) fn prune(root: &Path) -> String {
     let (mut worktrees, mut repos, mut freed) = (0, 0, 0);
-    for repo in entries(root) {
+    for repo in entries(root).filter(|dir| is_repo_folder(dir)) {
         let all_worktrees = repo.join(WORKTREES_DIR);
-        if !all_worktrees.is_dir() {
-            continue;
-        }
         let build_dir = repo.join(BUILD_DIR);
         for worktree in entries(&all_worktrees).filter(|dir| is_dead(dir)) {
-            freed += delete_records(&worktree, &build_dir) + remove(&worktree);
+            freed += delete_records(&worktree, &build_dir);
+            // `path` goes last: without it a half-deleted worktree is never retried.
+            freed += entries(&worktree)
+                .filter(|entry| !entry.ends_with(PATH_FILE))
+                .map(|entry| remove(&entry))
+                .sum::<u64>();
+            if entries(&worktree).all(|entry| entry.ends_with(PATH_FILE)) {
+                freed += remove(&worktree);
+            }
             worktrees += 1;
         }
         if entries(&all_worktrees).next().is_none() {
@@ -95,7 +111,7 @@ pub(crate) fn prune(root: &Path) -> String {
     format!("pruned {worktrees} worktree(s) and {repos} repo folder(s): {freed} bytes freed")
 }
 
-/// Unreadable records delete nothing: they are retried by the next `clean` or `prune`.
+/// A missing `units` file means nothing was recorded.
 fn delete_records(worktree: &Path, build_dir: &Path) -> u64 {
     let units = fs::read_to_string(worktree.join(UNITS_FILE)).unwrap_or_default();
     parse_units(&units)
