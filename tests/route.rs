@@ -96,11 +96,32 @@ fn no_args_at_all_passes_through() {
 }
 
 #[test]
-fn version_and_help_without_subcommand_pass_through() {
-    for flag in ["--version", "-V", "--help", "-h"] {
-        let r = via_cargo(&[flag]);
-        assert_eq!(r.class, Class::PassThrough, "{flag}");
-        assert_eq!(r.args, os(&[flag]));
+fn a_lone_version_flag_is_the_tools_own_version() {
+    for flag in ["--version", "-V"] {
+        assert_eq!(class_of(&[flag]), Class::Version, "{flag}");
+        assert_eq!(route(&os(&[flag])).class, Class::Version, "{flag}");
+    }
+}
+
+#[test]
+fn a_lone_help_flag_is_the_tools_own_help() {
+    for flag in ["--help", "-h"] {
+        assert_eq!(class_of(&[flag]), Class::Help, "{flag}");
+        assert_eq!(route(&os(&[flag])).class, Class::Help, "{flag}");
+    }
+}
+
+#[test]
+fn version_and_help_with_any_other_arg_pass_through() {
+    for args in [
+        &["+nightly", "--version"][..],
+        &["-v", "--help"],
+        &["-q", "-V"],
+        &["--version", "-v"],
+    ] {
+        let r = via_cargo(args);
+        assert_eq!(r.class, Class::PassThrough, "{args:?}");
+        assert_eq!(r.args, os(args));
     }
 }
 
@@ -112,6 +133,7 @@ fn version_and_help_after_a_subcommand_pass_through() {
         &["run", "--release", "--version"],
         &["check", "-V"],
         &["nextest", "--help"],
+        &["nextest", "-h"],
     ] {
         assert_eq!(class_of(args), Class::PassThrough, "{args:?}");
     }
