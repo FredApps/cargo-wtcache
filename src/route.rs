@@ -63,6 +63,8 @@ pub fn route(args: &[OsString]) -> Route {
         _ if prefix.pass_through || suffix.pass_through => Class::PassThrough,
         None => Class::PassThrough,
         Some(sub) if SHARED.iter().any(|s| sub == *s) => Class::Shared,
+        // The real `cargo clippy --explain <lint>` only prints the lint's docs.
+        Some(sub) if sub == "clippy" && suffix.explain => Class::PassThrough,
         Some(sub) if sub == "clippy" && !suffix.fix => Class::Clippy,
         Some(_) => Class::Isolated,
     };
@@ -140,6 +142,7 @@ fn is_attached_value_global(arg: &OsStr) -> bool {
 struct Suffix {
     manifest_path: Option<PathBuf>,
     fix: bool,
+    explain: bool,
     pass_through: bool,
 }
 
@@ -153,6 +156,8 @@ fn scan_suffix(args: &[OsString]) -> Suffix {
             suffix.manifest_path = Some(PathBuf::from(path));
         } else if arg == "--fix" {
             suffix.fix = true;
+        } else if arg == "--explain" || strip_prefix(arg, "--explain=").is_some() {
+            suffix.explain = true;
         } else if PASS_THROUGH.iter().any(|f| arg == *f) {
             suffix.pass_through = true;
         }
