@@ -2,43 +2,95 @@ use crate::exec::exec;
 use crate::layout::{self, Os, WorktreePaths};
 use crate::route::{Class, Route, route};
 use crate::wrapper::CLIPPY_DRIVER_VAR;
-use crate::{Error, Never, Result, cache, clippy, git, guard, key, toml};
+use crate::{Error, Never, Result, cache, cleanup, clippy, git, guard, key, toml};
 use std::env;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 pub fn launch(args: &[OsString]) -> Never {
     let route = route(args);
-    if route.class == Class::PassThrough {
-        return exec(plain_cargo(&route));
+    match route.class {
+        Class::PassThrough => exec(plain_cargo(&route)),
+        Class::Shared | Class::Clippy | Class::Isolated => run_cargo(&route),
+        Class::Clean | Class::Prune | Class::Usage | Class::UsageError => {
+            println!("{}", own_command(&route)?);
+            std::process::exit(0)
+        }
     }
-    let current_dir = env::current_dir()
-        .map_err(|e| Error::new(format_args!("cannot read the current dir: {e}")))?;
-    let start_dir = start_dir(&route, &current_dir);
+}
+
+fn run_cargo(route: &Route) -> Never {
+    let current_dir = current_dir()?;
+    let start_dir = start_dir(route, &current_dir);
     let (repo_key, worktree_root) = match git::worktree_of(&start_dir)? {
         Some(worktree) => (key::repo_key(&worktree.main_clone), worktree.root),
         // Explicitly named, so built through the cache, under its own key.
         None if route.manifest_path.is_some() || route.dir.is_some() => {
             (key::standalone_key(&start_dir), start_dir.clone())
         }
-        None => return exec(plain_cargo(&route)),
+        None => return exec(plain_cargo(route)),
     };
     if route.class != Class::Isolated {
-        refuse_existing_wrapper(&route, &start_dir)?;
+        refuse_existing_wrapper(route, &start_dir)?;
     }
 
     let os = Os::current();
-    let root = layout::cache_root(os, |name| env::var_os(name)).ok_or_else(|| {
-        Error::new("cannot find a cache folder for this OS; set CARGO_WTCACHE_DIR")
-    })?;
-    let root = current_dir.join(root);
+    let root = cache_root(&current_dir)?;
     let worktree_id = key::worktree_id(&worktree_root);
     let generation =
         cache::read_generation(&layout::generation_file(&root, &repo_key, &worktree_id))?;
     let paths = layout::worktree_paths(&root, &repo_key, &worktree_id, generation, os);
     cache::prepare(&paths, &worktree_root)?;
-    exec(cargo_command(&route, &paths)?)
+    exec(cargo_command(route, &paths)?)
+}
+
+/// The message to print on success.
+fn own_command(route: &Route) -> Result<String> {
+    let name = route.subcommand.as_deref().unwrap_or_default();
+    match route.class {
+        Class::Clean => clean(route),
+        Class::Prune => Ok(cleanup::prune(&cache_root(&current_dir()?)?)),
+        Class::Usage => Ok(usage(name)),
+        _ => Err(Error::new(format_args!(
+            "`{}` takes no arguments; {}",
+            name.display(),
+            usage(name)
+        ))),
+    }
+}
+
+fn usage(command: &OsStr) -> String {
+    let purpose = if command == "clean" {
+        "deletes this worktree's own build outputs from the cache"
+    } else {
+        "deletes the cached data of worktrees that no longer exist"
+    };
+    format!("usage: cargo wtcache {}  ({purpose})", command.display())
+}
+
+/// The current worktree, found as for a build; never a standalone key, as `clean` names no
+/// manifest.
+fn clean(route: &Route) -> Result<String> {
+    let current_dir = current_dir()?;
+    let worktree = git::worktree_of(&start_dir(route, &current_dir))?
+        .ok_or_else(|| Error::new("not in a git worktree"))?;
+    cleanup::clean(
+        &cache_root(&current_dir)?,
+        &key::repo_key(&worktree.main_clone),
+        &key::worktree_id(&worktree.root),
+    )
+}
+
+fn current_dir() -> Result<PathBuf> {
+    env::current_dir().map_err(|e| Error::new(format_args!("cannot read the current dir: {e}")))
+}
+
+fn cache_root(current_dir: &Path) -> Result<PathBuf> {
+    let root = layout::cache_root(Os::current(), |name| env::var_os(name)).ok_or_else(|| {
+        Error::new("cannot find a cache folder for this OS; set CARGO_WTCACHE_DIR")
+    })?;
+    Ok(current_dir.join(root))
 }
 
 /// A relative manifest path is relative to the `-C` dir, as cargo changes to it first.
@@ -82,7 +134,7 @@ fn cargo_command(route: &Route, paths: &WorktreePaths) -> Result<Command> {
             cmd.env("CARGO_BUILD_BUILD_DIR", &paths.isolated_dir);
             cmd
         }
-        Class::PassThrough => plain_cargo(route),
+        _ => plain_cargo(route),
     })
 }
 

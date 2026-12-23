@@ -1,4 +1,4 @@
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,8 +36,13 @@ pub fn cache_root(os: Os, env: impl Fn(&str) -> Option<OsString>) -> Option<Path
     os_cache.map(|dir| dir.join("cargo-wtcache"))
 }
 
-const INCREMENTAL_DIR: &str = "incremental";
-const UNITS_FILE: &str = "units";
+pub(crate) const BUILD_DIR: &str = "build";
+pub(crate) const WORKTREES_DIR: &str = "wt";
+pub(crate) const PATH_FILE: &str = "path";
+pub(crate) const GENERATION_FILE: &str = "generation";
+pub(crate) const INCREMENTAL_DIR: &str = "incremental";
+pub(crate) const UNITS_FILE: &str = "units";
+pub(crate) const TMP_DIR: &str = "tmp";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorktreePaths {
@@ -64,8 +69,8 @@ pub fn worktree_paths(
     let wrappers = worktree.join(format!("g{generation}"));
     let exe = if os == Os::Windows { ".exe" } else { "" };
     WorktreePaths {
-        build_dir: root.join(repo_key).join("build"),
-        path_file: worktree.join("path"),
+        build_dir: root.join(repo_key).join(BUILD_DIR),
+        path_file: worktree.join(PATH_FILE),
         generation_file: generation_file(root, repo_key, worktree_id),
         rustc_wrapper: wrappers.join(format!("rustc{exe}")),
         clippy_wrapper: wrappers.join(format!("clippy-driver{exe}")),
@@ -77,29 +82,36 @@ pub fn worktree_paths(
 
 /// Known before the generation, which it holds.
 pub(crate) fn generation_file(root: &Path, repo_key: &str, worktree_id: &str) -> PathBuf {
-    worktree_dir(root, repo_key, worktree_id).join("generation")
+    worktree_dir(root, repo_key, worktree_id).join(GENERATION_FILE)
 }
 
-fn worktree_dir(root: &Path, repo_key: &str, worktree_id: &str) -> PathBuf {
-    root.join(repo_key).join("wt").join(worktree_id)
+pub(crate) fn worktree_dir(root: &Path, repo_key: &str, worktree_id: &str) -> PathBuf {
+    root.join(repo_key).join(WORKTREES_DIR).join(worktree_id)
+}
+
+pub(crate) fn is_generation_dir(name: &OsStr) -> bool {
+    name.to_str()
+        .and_then(|name| name.strip_prefix('g'))
+        .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
 }
 
 pub(crate) struct WrapperOutputs {
     pub incremental_dir: PathBuf,
     pub units_file: PathBuf,
+    pub tmp_dir: PathBuf,
 }
 
 /// Found from the path of a wrapper copy, `wt/<id>/g<N>/<name>`. Any other copy is not ours
 /// to manage, and writing next to it would litter an arbitrary folder, so it gets `None`.
 pub(crate) fn wrapper_outputs(wrapper: &Path) -> Option<WrapperOutputs> {
     let generation = wrapper.parent()?;
-    let digits = generation.file_name()?.to_str()?.strip_prefix('g')?;
-    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+    if !is_generation_dir(generation.file_name()?) {
         return None;
     }
     let worktree = generation.parent()?;
     Some(WrapperOutputs {
         incremental_dir: worktree.join(INCREMENTAL_DIR),
         units_file: worktree.join(UNITS_FILE),
+        tmp_dir: worktree.join(TMP_DIR),
     })
 }

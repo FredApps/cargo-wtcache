@@ -10,6 +10,13 @@ pub enum Class {
     /// Uses the worktree's own build dir.
     Isolated,
     PassThrough,
+    /// The tool's own commands, not cargo's.
+    Clean,
+    Prune,
+    /// `--help` of an own command.
+    Usage,
+    /// Own commands take no arguments; refused before anything is deleted.
+    UsageError,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,6 +35,7 @@ pub struct Route {
 const SHARED: &[&str] = &[
     "build", "check", "test", "run", "bench", "doc", "b", "c", "t", "r", "d",
 ];
+const OWN_COMMANDS: &[&str] = &["clean", "prune"];
 const PASS_THROUGH: &[&str] = &["--version", "-V", "--help", "-h"];
 const BOOL_GLOBALS: &[&str] = &[
     "--verbose",
@@ -47,14 +55,14 @@ pub fn route(args: &[OsString]) -> Route {
     };
     let toolchain = args.first().filter(|a| is_toolchain(a)).cloned();
     let prefix = scan_prefix(args);
-    let suffix = prefix
-        .subcommand
-        .map(|i| scan_suffix(&args[i + 1..]))
-        .unwrap_or_default();
+    let rest = prefix.subcommand.map_or(&[][..], |i| &args[i + 1..]);
+    let suffix = scan_suffix(rest);
     let subcommand = prefix.subcommand.map(|i| args[i].clone());
 
     let class = match &subcommand {
-        _ if prefix.pass_through || suffix.pass_through => Class::PassThrough,
+        _ if prefix.pass_through => Class::PassThrough,
+        Some(sub) if OWN_COMMANDS.iter().any(|s| sub == *s) => own_command_class(sub, rest),
+        _ if suffix.pass_through => Class::PassThrough,
         None => Class::PassThrough,
         Some(sub) if SHARED.iter().any(|s| sub == *s) => Class::Shared,
         // The real `cargo clippy --explain <lint>` only prints the lint's docs.
@@ -70,6 +78,15 @@ pub fn route(args: &[OsString]) -> Route {
         manifest_path: suffix.manifest_path,
         dir: prefix.dir,
         args: args.to_vec(),
+    }
+}
+
+fn own_command_class(sub: &OsStr, rest: &[OsString]) -> Class {
+    match rest {
+        [] if sub == "clean" => Class::Clean,
+        [] => Class::Prune,
+        [help] if help == "--help" || help == "-h" => Class::Usage,
+        _ => Class::UsageError,
     }
 }
 

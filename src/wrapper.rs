@@ -1,21 +1,23 @@
 //! Cargo runs a workspace wrapper as `<wrapper> <path of real rustc> <rustc args...>`.
 
+use crate::cache::create_dir;
 use crate::exec::exec;
 use crate::layout::wrapper_outputs;
 use crate::{Error, Never, Result, records};
 use std::env;
 use std::ffi::OsString;
-use std::fs::{self, OpenOptions};
+use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::Path;
 use std::process::Command;
 
 pub const CLIPPY_DRIVER_VAR: &str = "CARGO_WTCACHE_CLIPPY_DRIVER";
+const TARGET_TMPDIR_VAR: &str = "CARGO_TARGET_TMPDIR";
 
 pub fn rustc(args: &[OsString]) -> Never {
     let (rustc, rustc_args) = split_rustc(args)?;
     let mut cmd = Command::new(rustc);
-    cmd.args(prepare(rustc_args)?);
+    prepare(&mut cmd, rustc_args)?;
     exec(cmd)
 }
 
@@ -31,7 +33,8 @@ pub fn clippy_driver(args: &[OsString]) -> Never {
         })?;
     let (rustc, rustc_args) = split_rustc(args)?;
     let mut cmd = Command::new(driver);
-    cmd.arg(rustc).args(prepare(rustc_args)?);
+    cmd.arg(rustc);
+    prepare(&mut cmd, rustc_args)?;
     exec(cmd)
 }
 
@@ -42,20 +45,22 @@ fn split_rustc(args: &[OsString]) -> Result<(&OsString, &[OsString])> {
 }
 
 /// Done before the compiler runs, so an interrupted compile is still recorded.
-fn prepare(rustc_args: &[OsString]) -> Result<Vec<OsString>> {
+fn prepare(cmd: &mut Command, rustc_args: &[OsString]) -> Result<()> {
     let exe = env::current_exe()
         .map_err(|e| Error::new(format_args!("cannot find the running executable: {e}")))?;
     let Some(outputs) = wrapper_outputs(&exe) else {
-        return Ok(rustc_args.to_vec());
+        cmd.args(rustc_args);
+        return Ok(());
     };
     let args = records::redirect_incremental(rustc_args, &outputs.incremental_dir);
     if args != rustc_args {
-        fs::create_dir_all(&outputs.incremental_dir).map_err(|e| {
-            Error::new(format_args!(
-                "cannot create {}: {e}",
-                outputs.incremental_dir.display()
-            ))
-        })?;
+        create_dir(&outputs.incremental_dir)?;
+    }
+    // Cargo points every worktree at the shared build dir's `tmp`, where their tests would
+    // clobber each other's scratch files.
+    if env::var_os(TARGET_TMPDIR_VAR).is_some() {
+        create_dir(&outputs.tmp_dir)?;
+        cmd.env(TARGET_TMPDIR_VAR, &outputs.tmp_dir);
     }
     let out_dir_env = env::var_os("OUT_DIR");
     if let Some(line) =
@@ -63,7 +68,8 @@ fn prepare(rustc_args: &[OsString]) -> Result<Vec<OsString>> {
     {
         append(&outputs.units_file, &line)?;
     }
-    Ok(args)
+    cmd.args(args);
+    Ok(())
 }
 
 /// Append mode and a single write, so lines of parallel compiles don't interleave. A missing

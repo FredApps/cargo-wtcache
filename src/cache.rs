@@ -32,6 +32,12 @@ pub fn read_generation(file: &Path) -> Result<u32> {
     })
 }
 
+pub fn write_generation(file: &Path, generation: u32) -> Result<()> {
+    let contents = generation.to_string();
+    replace_file(file, contents.as_bytes(), |temp| fs::write(temp, &contents))
+        .map_err(|e| cannot_write(file, e))
+}
+
 fn record_worktree_root(path_file: &Path, worktree_root: &Path) -> Result<()> {
     let root = worktree_root.to_string_lossy();
     if fs::read_to_string(path_file).is_ok_and(|recorded| recorded == root) {
@@ -85,7 +91,7 @@ fn replace_file(
         })
 }
 
-fn create_dir(dir: &Path) -> Result<()> {
+pub fn create_dir(dir: &Path) -> Result<()> {
     fs::create_dir_all(dir)
         .map_err(|e| Error::new(format_args!("cannot create {}: {e}", dir.display())))
 }

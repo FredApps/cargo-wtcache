@@ -1,5 +1,6 @@
 //! Share one Cargo build cache safely across all git worktrees of a repo.
 
+pub mod cleanup;
 pub mod clippy;
 pub mod guard;
 pub mod key;
