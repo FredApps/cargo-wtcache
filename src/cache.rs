@@ -1,5 +1,5 @@
 use crate::layout::WorktreePaths;
-use crate::{Error, Result};
+use crate::{Error, Result, records};
 use std::fs;
 use std::io;
 use std::path::Path;
@@ -9,6 +9,27 @@ pub fn prepare(paths: &WorktreePaths, worktree_root: &Path) -> Result<()> {
     create_dir(&paths.isolated_dir)?;
     record_worktree_root(&paths.path_file, worktree_root)?;
     install_wrappers(&[&paths.rustc_wrapper, &paths.clippy_wrapper])
+}
+
+/// A missing or empty file is generation 0.
+pub fn read_generation(file: &Path) -> Result<u32> {
+    let contents = match fs::read_to_string(file) {
+        Ok(contents) => contents,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(0),
+        Err(e) => {
+            return Err(Error::new(format_args!(
+                "cannot read {}: {e}",
+                file.display()
+            )));
+        }
+    };
+    records::parse_generation(&contents).ok_or_else(|| {
+        Error::new(format_args!(
+            "invalid generation {:?} in {}; expected a whole number",
+            contents.trim(),
+            file.display()
+        ))
+    })
 }
 
 fn record_worktree_root(path_file: &Path, worktree_root: &Path) -> Result<()> {

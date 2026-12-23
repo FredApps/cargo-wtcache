@@ -4,6 +4,7 @@ pub mod clippy;
 pub mod guard;
 pub mod key;
 pub mod layout;
+pub mod records;
 pub mod route;
 pub mod toml;
 

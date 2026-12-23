@@ -34,7 +34,9 @@ pub fn launch(args: &[OsString]) -> Never {
     })?;
     let root = current_dir.join(root);
     let worktree_id = key::worktree_id(&worktree_root);
-    let paths = layout::worktree_paths(&root, &repo_key, &worktree_id, os);
+    let generation =
+        cache::read_generation(&layout::generation_file(&root, &repo_key, &worktree_id))?;
+    let paths = layout::worktree_paths(&root, &repo_key, &worktree_id, generation, os);
     cache::prepare(&paths, &worktree_root)?;
     exec(cargo_command(&route, &paths)?)
 }
