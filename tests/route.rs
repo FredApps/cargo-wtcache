@@ -442,3 +442,33 @@ fn clippy_explain_after_double_dash_is_not_pass_through() {
         Class::Clippy
     );
 }
+
+#[test]
+fn clean_and_prune_are_the_tools_own_commands() {
+    assert_eq!(class_of(&["clean"]), Class::Clean);
+    assert_eq!(class_of(&["prune"]), Class::Prune);
+    assert_eq!(class_of(&["+nightly", "clean"]), Class::Clean);
+    assert_eq!(route(&os(&["prune"])).class, Class::Prune);
+}
+
+#[test]
+fn clean_or_prune_with_a_further_arg_is_a_usage_error() {
+    for args in [
+        &["clean", "extra-arg"][..],
+        &["clean", "-p", "app"],
+        &["prune", "--release"],
+    ] {
+        assert_eq!(class_of(args), Class::UsageError, "{args:?}");
+    }
+}
+
+#[test]
+fn clean_and_prune_help_is_the_tools_own_usage() {
+    for args in [
+        &["clean", "--help"][..],
+        &["clean", "-h"],
+        &["prune", "--help"],
+    ] {
+        assert_eq!(class_of(args), Class::Usage, "{args:?}");
+    }
+}

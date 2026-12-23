@@ -432,3 +432,38 @@ fn clippy_driver_copy_outside_a_generation_folder_only_runs_the_driver() {
     }
     assert!(!sb.root.join("shared").exists());
 }
+
+const TMPDIR_PROBE: &str = r#"fn main() {
+    let record = std::env::current_exe().unwrap().with_extension("tmpdir");
+    let value = std::env::var("CARGO_TARGET_TMPDIR").unwrap_or_else(|_| "unset".to_owned());
+    std::fs::write(record, value).unwrap();
+}
+"#;
+
+#[test]
+fn only_a_managed_copy_redirects_a_set_target_tmpdir() {
+    let sb = Sandbox::new("wrapper-tmpdir");
+    let (worktree_folder, managed) = install_in_worktree_folder(&sb, "rustc");
+    let stray = install_copy(&sb, "rustc");
+    let probe = sb.compile_program(&sb.root.join("probe"), "probe", TMPDIR_PROBE);
+    let shared_tmp = sb.root.join("build").join("tmp");
+    let seen = |copy: &Path, tmpdir: Option<&Path>| {
+        let mut cmd = sb.command(copy, &sb.root);
+        cmd.arg(&probe);
+        match tmpdir {
+            Some(dir) => cmd.env("CARGO_TARGET_TMPDIR", dir),
+            None => cmd.env_remove("CARGO_TARGET_TMPDIR"),
+        };
+        run(&mut cmd).success();
+        let record = probe.with_extension("tmpdir");
+        let value = fs::read_to_string(&record).unwrap();
+        fs::remove_file(&record).unwrap();
+        value
+    };
+
+    assert_eq!(seen(&managed, None), "unset");
+    assert_eq!(seen(&stray, Some(&shared_tmp)), text(&shared_tmp));
+    let own_tmp = worktree_folder.join("tmp");
+    assert_eq!(seen(&managed, Some(&shared_tmp)), text(&own_tmp));
+    assert!(own_tmp.is_dir());
+}

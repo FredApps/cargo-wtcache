@@ -1,5 +1,6 @@
 #![allow(dead_code)]
 
+use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::fs::{self, File};
@@ -335,6 +336,23 @@ pub fn make_old(dir: &Path) {
     }
 }
 
+/// Every file under `dir` at any depth; empty when `dir` doesn't exist.
+pub fn files_under(dir: &Path) -> BTreeSet<PathBuf> {
+    let mut files = BTreeSet::new();
+    let Ok(entries) = fs::read_dir(dir) else {
+        return files;
+    };
+    for entry in entries {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            files.extend(files_under(&path));
+        } else {
+            files.insert(path);
+        }
+    }
+    files
+}
+
 pub fn has_files(dir: &Path) -> bool {
     let Ok(entries) = fs::read_dir(dir) else {
         return false;
@@ -426,6 +444,81 @@ impl Entry {
     pub fn isolated_dir(&self) -> PathBuf {
         self.dir.join("isolated")
     }
+
+    pub fn tmp_dir(&self) -> PathBuf {
+        self.dir.join("tmp")
+    }
+}
+
+#[derive(Debug)]
+pub struct Unit {
+    pub name: String,
+    pub extra_filename: String,
+    pub out_dir: String,
+    pub out_dir_env: String,
+}
+
+pub fn units(entry: &Entry) -> Vec<Unit> {
+    let path = entry.units_file();
+    let contents = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    assert!(contents.ends_with('\n'), "{contents:?}");
+    contents
+        .lines()
+        .map(|line| {
+            let fields: Vec<&str> = line.split('\t').collect();
+            let [name, extra_filename, out_dir, out_dir_env] = fields[..] else {
+                panic!("not 4 tab-separated fields: {line:?}");
+            };
+            Unit {
+                name: name.to_owned(),
+                extra_filename: extra_filename.to_owned(),
+                out_dir: out_dir.to_owned(),
+                out_dir_env: out_dir_env.to_owned(),
+            }
+        })
+        .collect()
+}
+
+/// The files the spec says `clean` and `prune` delete for `entry`'s records: in each out dir,
+/// whatever is named `*<name><extra filename>*` (records without an extra filename name
+/// nothing there), and all of the folder containing OUT_DIR.
+pub fn recorded_files(entry: &Entry) -> BTreeSet<PathBuf> {
+    let mut files = BTreeSet::new();
+    for unit in units(entry) {
+        if !unit.extra_filename.is_empty() {
+            let stem = format!("{}{}", unit.name, unit.extra_filename);
+            for item in fs::read_dir(&unit.out_dir).unwrap() {
+                let path = item.unwrap().path();
+                if path.file_name().unwrap().to_string_lossy().contains(&stem) {
+                    if path.is_dir() {
+                        files.extend(files_under(&path));
+                    } else {
+                        files.insert(path);
+                    }
+                }
+            }
+        }
+        if !unit.out_dir_env.is_empty() {
+            files.extend(files_under(Path::new(&unit.out_dir_env).parent().unwrap()));
+        }
+    }
+    assert!(
+        !files.is_empty(),
+        "{} records no files",
+        entry.dir.display()
+    );
+    files
+}
+
+pub const BUILD_SCRIPT_MARKER: &str = "build-script-ran";
+const BUILD_SCRIPT: &str = r#"fn main() {
+    let out_dir = std::env::var_os("OUT_DIR").unwrap();
+    std::fs::write(std::path::Path::new(&out_dir).join("build-script-ran"), "").unwrap();
+}
+"#;
+
+pub fn add_build_script(worktree: &Path) {
+    write(&worktree.join(MEMBER).join("build.rs"), BUILD_SCRIPT);
 }
 
 pub fn entries(cache: &Path) -> Vec<Entry> {

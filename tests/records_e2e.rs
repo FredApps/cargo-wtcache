@@ -6,45 +6,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 const BUILD_SCRIPT_CRATE: &str = "build_script_build";
-const MARKER: &str = "build-script-ran";
-const BUILD_SCRIPT: &str = r#"fn main() {
-    let out_dir = std::env::var_os("OUT_DIR").unwrap();
-    std::fs::write(std::path::Path::new(&out_dir).join("build-script-ran"), "").unwrap();
-}
-"#;
-
-fn add_build_script(worktree: &Path) {
-    write(&worktree.join(MEMBER).join("build.rs"), BUILD_SCRIPT);
-}
-
-#[derive(Debug)]
-struct Unit {
-    name: String,
-    extra_filename: String,
-    out_dir: String,
-    out_dir_env: String,
-}
-
-fn units(entry: &Entry) -> Vec<Unit> {
-    let path = entry.units_file();
-    let contents = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    assert!(contents.ends_with('\n'), "{contents:?}");
-    contents
-        .lines()
-        .map(|line| {
-            let fields: Vec<&str> = line.split('\t').collect();
-            let [name, extra_filename, out_dir, out_dir_env] = fields[..] else {
-                panic!("not 4 tab-separated fields: {line:?}");
-            };
-            Unit {
-                name: name.to_owned(),
-                extra_filename: extra_filename.to_owned(),
-                out_dir: out_dir.to_owned(),
-                out_dir_env: out_dir_env.to_owned(),
-            }
-        })
-        .collect()
-}
 
 fn names(units: &[Unit]) -> BTreeSet<&str> {
     units.iter().map(|unit| unit.name.as_str()).collect()
@@ -168,7 +129,7 @@ fn build_script_output_dir_is_recorded() {
         let out_dir = PathBuf::from(&unit.out_dir_env);
         assert!(inside(&out_dir, &entry.shared_build_dir()), "{unit:#?}");
         assert!(
-            out_dir.join(MARKER).exists(),
+            out_dir.join(BUILD_SCRIPT_MARKER).exists(),
             "{} is not the build script's output folder",
             out_dir.display()
         );
