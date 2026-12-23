@@ -41,6 +41,8 @@ const STRIPPED_VARS: &[&str] = &[
     "CARGO_WTCACHE_DIR",
     "CARGO_HOME",
     "OUT_DIR",
+    // Cargo turns incremental compilation off by default when `CI` is set.
+    "CI",
 ];
 const STRIPPED_PREFIXES: &[&str] = &["CARGO_BUILD_", "GIT_"];
 
