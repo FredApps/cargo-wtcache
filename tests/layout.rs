@@ -158,25 +158,55 @@ fn worktree_paths_on_unix() {
     let expected = WorktreePaths {
         build_dir: PathBuf::from("/c/my-repo-15e871f4b121395a/build"),
         path_file: PathBuf::from("/c/my-repo-15e871f4b121395a/wt/22a24b24dada38af/path"),
+        generation_file: PathBuf::from(
+            "/c/my-repo-15e871f4b121395a/wt/22a24b24dada38af/generation",
+        ),
         rustc_wrapper: PathBuf::from("/c/my-repo-15e871f4b121395a/wt/22a24b24dada38af/g0/rustc"),
         clippy_wrapper: PathBuf::from(
             "/c/my-repo-15e871f4b121395a/wt/22a24b24dada38af/g0/clippy-driver",
         ),
+        incremental_dir: PathBuf::from(
+            "/c/my-repo-15e871f4b121395a/wt/22a24b24dada38af/incremental",
+        ),
+        units_file: PathBuf::from("/c/my-repo-15e871f4b121395a/wt/22a24b24dada38af/units"),
         isolated_dir: PathBuf::from("/c/my-repo-15e871f4b121395a/wt/22a24b24dada38af/isolated"),
     };
     assert_eq!(
-        worktree_paths(Path::new("/c"), KEY, ID, Os::Linux),
+        worktree_paths(Path::new("/c"), KEY, ID, 0, Os::Linux),
         expected
     );
     assert_eq!(
-        worktree_paths(Path::new("/c"), KEY, ID, Os::MacOs),
+        worktree_paths(Path::new("/c"), KEY, ID, 0, Os::MacOs),
         expected
     );
 }
 
 #[test]
+fn generation_selects_the_wrapper_folder_only() {
+    let g0 = worktree_paths(Path::new("/c"), KEY, ID, 0, Os::Linux);
+    let g7 = worktree_paths(Path::new("/c"), KEY, ID, 7, Os::Linux);
+    assert_eq!(
+        g7.rustc_wrapper,
+        PathBuf::from("/c/my-repo-15e871f4b121395a/wt/22a24b24dada38af/g7/rustc")
+    );
+    assert_eq!(
+        g7.clippy_wrapper,
+        PathBuf::from("/c/my-repo-15e871f4b121395a/wt/22a24b24dada38af/g7/clippy-driver")
+    );
+    assert_eq!(
+        WorktreePaths {
+            rustc_wrapper: g0.rustc_wrapper.clone(),
+            clippy_wrapper: g0.clippy_wrapper.clone(),
+            ..g7
+        },
+        g0,
+        "everything but the wrapper copies outlives a generation"
+    );
+}
+
+#[test]
 fn windows_wrappers_have_exe_suffix() {
-    let p = worktree_paths(Path::new("/c"), KEY, ID, Os::Windows);
+    let p = worktree_paths(Path::new("/c"), KEY, ID, 0, Os::Windows);
     assert_eq!(
         p.rustc_wrapper,
         PathBuf::from("/c/my-repo-15e871f4b121395a/wt/22a24b24dada38af/g0/rustc.exe")
@@ -194,20 +224,48 @@ fn windows_wrappers_have_exe_suffix() {
         PathBuf::from("/c/my-repo-15e871f4b121395a/wt/22a24b24dada38af/path")
     );
     assert_eq!(
+        p.generation_file,
+        PathBuf::from("/c/my-repo-15e871f4b121395a/wt/22a24b24dada38af/generation")
+    );
+    assert_eq!(
+        p.incremental_dir,
+        PathBuf::from("/c/my-repo-15e871f4b121395a/wt/22a24b24dada38af/incremental")
+    );
+    assert_eq!(
+        p.units_file,
+        PathBuf::from("/c/my-repo-15e871f4b121395a/wt/22a24b24dada38af/units")
+    );
+    assert_eq!(
         p.isolated_dir,
         PathBuf::from("/c/my-repo-15e871f4b121395a/wt/22a24b24dada38af/isolated")
     );
 }
 
 #[test]
+fn windows_wrappers_of_a_later_generation_have_exe_suffix() {
+    let p = worktree_paths(Path::new("/c"), KEY, ID, 7, Os::Windows);
+    assert_eq!(
+        p.rustc_wrapper,
+        PathBuf::from("/c/my-repo-15e871f4b121395a/wt/22a24b24dada38af/g7/rustc.exe")
+    );
+    assert_eq!(
+        p.clippy_wrapper,
+        PathBuf::from("/c/my-repo-15e871f4b121395a/wt/22a24b24dada38af/g7/clippy-driver.exe")
+    );
+}
+
+#[test]
 fn worktrees_of_one_repo_share_the_build_dir_only() {
-    let a = worktree_paths(Path::new("/c"), KEY, "1111111111111111", Os::Linux);
-    let b = worktree_paths(Path::new("/c"), KEY, "2222222222222222", Os::Linux);
+    let a = worktree_paths(Path::new("/c"), KEY, "1111111111111111", 0, Os::Linux);
+    let b = worktree_paths(Path::new("/c"), KEY, "2222222222222222", 0, Os::Linux);
     assert_eq!(a.build_dir, b.build_dir);
     assert_ne!(a.rustc_wrapper, b.rustc_wrapper);
     assert_ne!(a.clippy_wrapper, b.clippy_wrapper);
     assert_ne!(a.isolated_dir, b.isolated_dir);
     assert_ne!(a.path_file, b.path_file);
+    assert_ne!(a.generation_file, b.generation_file);
+    assert_ne!(a.incremental_dir, b.incremental_dir);
+    assert_ne!(a.units_file, b.units_file);
 }
 
 #[test]
@@ -218,6 +276,7 @@ fn dir_outside_git_gets_its_own_folder_keyed_by_its_hash() {
         Path::new("/c"),
         &standalone_key(dir),
         &worktree_id(dir),
+        0,
         Os::Linux,
     );
     assert_eq!(p.build_dir, PathBuf::from("/c/5468fe5b5eac0659/build"));

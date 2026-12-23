@@ -39,6 +39,7 @@ const STRIPPED_VARS: &[&str] = &[
     "CARGO_WTCACHE_CLIPPY_DRIVER",
     "CARGO_WTCACHE_DIR",
     "CARGO_HOME",
+    "OUT_DIR",
 ];
 const STRIPPED_PREFIXES: &[&str] = &["CARGO_BUILD_", "GIT_"];
 
@@ -391,11 +392,35 @@ impl Entry {
     }
 
     pub fn rustc_wrapper(&self) -> PathBuf {
-        self.dir.join("g0").join(format!("rustc{EXE}"))
+        self.rustc_wrapper_in(0)
     }
 
     pub fn clippy_wrapper(&self) -> PathBuf {
-        self.dir.join("g0").join(format!("clippy-driver{EXE}"))
+        self.clippy_wrapper_in(0)
+    }
+
+    pub fn rustc_wrapper_in(&self, generation: u32) -> PathBuf {
+        self.dir
+            .join(format!("g{generation}"))
+            .join(format!("rustc{EXE}"))
+    }
+
+    pub fn clippy_wrapper_in(&self, generation: u32) -> PathBuf {
+        self.dir
+            .join(format!("g{generation}"))
+            .join(format!("clippy-driver{EXE}"))
+    }
+
+    pub fn generation_file(&self) -> PathBuf {
+        self.dir.join("generation")
+    }
+
+    pub fn units_file(&self) -> PathBuf {
+        self.dir.join("units")
+    }
+
+    pub fn incremental_dir(&self) -> PathBuf {
+        self.dir.join("incremental")
     }
 
     pub fn isolated_dir(&self) -> PathBuf {

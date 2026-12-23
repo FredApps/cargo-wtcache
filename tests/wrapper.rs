@@ -1,16 +1,34 @@
 //! Expected values come from running the real program with the same args. Where the program
-//! matters it is rustdoc, whose `-V` output differs from rustc's and clippy-driver's.
+//! matters it is rustdoc, whose `-V` output differs from rustc's and clippy-driver's. Where the
+//! exact args the compiler receives matter, a fake compiler records them.
 
 mod harness;
 
 use harness::*;
-use std::path::PathBuf;
+use std::fs;
+use std::path::{Path, PathBuf};
 
 fn install_copy(sb: &Sandbox, stem: &str) -> PathBuf {
-    let copy = sb.root.join("bin").join(format!("{stem}{EXE}"));
-    std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
-    std::fs::copy(TOOL, &copy).unwrap();
+    install_copy_in(&sb.root.join("bin"), stem)
+}
+
+fn install_copy_in(dir: &Path, stem: &str) -> PathBuf {
+    let copy = dir.join(format!("{stem}{EXE}"));
+    fs::create_dir_all(dir).unwrap();
+    fs::copy(TOOL, &copy).unwrap();
     copy
+}
+
+/// The copy finds its worktree folder as the parent of its `g<N>` folder, so it is placed
+/// where the launcher would put it.
+fn install_in_worktree_folder(sb: &Sandbox, stem: &str) -> (PathBuf, PathBuf) {
+    let worktree_folder = sb.root.join("wt").join("0123456789abcdef");
+    let copy = install_copy_in(&worktree_folder.join("g3"), stem);
+    (worktree_folder, copy)
+}
+
+fn text(path: &Path) -> &str {
+    path.to_str().unwrap()
 }
 
 #[test]
@@ -89,4 +107,205 @@ fn clippy_driver_copy_without_its_env_var_is_a_clear_error() {
 
     let got = run(sb.command(&copy, &sb.root).arg(&rustc).arg("-vV")).failure();
     assert!(got.stderr.contains("CARGO_WTCACHE_CLIPPY_DRIVER"), "{got}");
+}
+
+#[test]
+fn rustc_copy_redirects_incremental_and_records_the_unit() {
+    let sb = Sandbox::new("wrapper-rustc-records");
+    let (worktree_folder, copy) = install_in_worktree_folder(&sb, "rustc");
+    let compiler = sb.fake_cargo(&sb.root.join("compiler"));
+    let out = sb.root.join("build").join("deps");
+    let out_dir_env = sb.root.join("build").join("out");
+    let shared_incremental = sb.root.join("build").join("incremental");
+
+    let args = [
+        "--crate-name".to_owned(),
+        "tiny".to_owned(),
+        "-C".to_owned(),
+        "extra-filename=-0123456789abcdef".to_owned(),
+        "--out-dir".to_owned(),
+        text(&out).to_owned(),
+        "-C".to_owned(),
+        format!("incremental={}", text(&shared_incremental)),
+        "-C".to_owned(),
+        "opt-level=0".to_owned(),
+    ];
+    run(sb
+        .command(&copy, &sb.root)
+        .arg(&compiler)
+        .args(&args)
+        .env("OUT_DIR", &out_dir_env))
+    .success();
+
+    let own_incremental = worktree_folder.join("incremental");
+    let expected: Vec<String> = args
+        .iter()
+        .map(|arg| {
+            if arg.starts_with("incremental=") {
+                format!("incremental={}", text(&own_incremental))
+            } else {
+                arg.clone()
+            }
+        })
+        .collect();
+    assert_eq!(take_recorded_args(&compiler), expected);
+    assert!(own_incremental.is_dir());
+    assert_eq!(
+        fs::read_to_string(worktree_folder.join("units")).unwrap(),
+        format!(
+            "tiny\t-0123456789abcdef\t{}\t{}\n",
+            text(&out),
+            text(&out_dir_env)
+        )
+    );
+}
+
+#[test]
+fn rustc_copy_appends_one_line_per_unit_and_none_for_probes() {
+    let sb = Sandbox::new("wrapper-rustc-appends");
+    let (worktree_folder, copy) = install_in_worktree_folder(&sb, "rustc");
+    let compiler = sb.fake_cargo(&sb.root.join("compiler"));
+    let calls: [&[&str]; 5] = [
+        &["--crate-name", "first", "--out-dir=/o"],
+        &["-vV"],
+        &[
+            "-",
+            "--crate-name",
+            "___",
+            "--print=file-names",
+            "--crate-type",
+            "bin",
+        ],
+        &["--crate-name", "second", "--out-dir=/o"],
+        &["--crate-name", "first", "--out-dir=/o"],
+    ];
+
+    for args in calls {
+        run(sb.command(&copy, &sb.root).arg(&compiler).args(args)).success();
+        assert_eq!(take_recorded_args(&compiler), args);
+    }
+    assert_eq!(
+        fs::read_to_string(worktree_folder.join("units")).unwrap(),
+        "first\t\t/o\t\nsecond\t\t/o\t\nfirst\t\t/o\t\n"
+    );
+}
+
+#[test]
+fn rustc_copy_puts_real_incremental_data_in_its_worktree_folder() {
+    let sb = Sandbox::new("wrapper-rustc-incremental");
+    let (worktree_folder, copy) = install_in_worktree_folder(&sb, "rustc");
+    let src = sb.root.join("tiny.rs");
+    write(&src, "pub fn tiny() -> u32 {\n    7\n}\n");
+    let out = sb.root.join("out");
+    let shared_incremental = sb.root.join("shared-incremental");
+
+    run(sb
+        .command(&copy, &sb.root)
+        .arg(sb.real_rustc())
+        .args(["--crate-name", "tiny", "--crate-type", "lib", "--out-dir"])
+        .arg(&out)
+        .arg("-C")
+        .arg(format!("incremental={}", text(&shared_incremental)))
+        .arg(&src))
+    .success();
+
+    assert!(has_files(&worktree_folder.join("incremental")));
+    assert!(!shared_incremental.exists());
+    assert!(out.join("libtiny.rlib").exists());
+}
+
+#[test]
+fn rustc_copy_records_a_unit_whose_compile_fails() {
+    let sb = Sandbox::new("wrapper-rustc-failed-compile");
+    let (worktree_folder, copy) = install_in_worktree_folder(&sb, "rustc");
+    let src = sb.root.join("broken.rs");
+    write(&src, "pub fn broken( {\n");
+    let out = sb.root.join("out");
+
+    run(sb
+        .command(&copy, &sb.root)
+        .arg(sb.real_rustc())
+        .args(["--crate-name", "broken", "--crate-type", "lib", "--out-dir"])
+        .arg(&out)
+        .arg(&src))
+    .failure();
+
+    assert_eq!(
+        fs::read_to_string(worktree_folder.join("units")).unwrap(),
+        format!("broken\t\t{}\t\n", text(&out))
+    );
+}
+
+#[test]
+fn rustc_copy_that_cannot_record_is_a_clear_error() {
+    let sb = Sandbox::new("wrapper-rustc-cannot-record");
+    let (worktree_folder, copy) = install_in_worktree_folder(&sb, "rustc");
+    let compiler = sb.fake_cargo(&sb.root.join("compiler"));
+    fs::create_dir_all(worktree_folder.join("units")).unwrap();
+
+    let out = run(sb.command(&copy, &sb.root).arg(&compiler).args([
+        "--crate-name",
+        "tiny",
+        "--out-dir=/o",
+    ]))
+    .failure();
+
+    assert!(out.stderr.contains("cargo-wtcache:"), "{out}");
+    assert!(!was_run(&compiler), "the compiler must not run unrecorded");
+}
+
+#[test]
+fn rustc_copy_that_cannot_create_the_incremental_folder_is_a_clear_error() {
+    let sb = Sandbox::new("wrapper-rustc-cannot-redirect");
+    let (worktree_folder, copy) = install_in_worktree_folder(&sb, "rustc");
+    let compiler = sb.fake_cargo(&sb.root.join("compiler"));
+    write(&worktree_folder.join("incremental"), "not a folder");
+
+    let out = run(sb.command(&copy, &sb.root).arg(&compiler).args([
+        "--crate-name",
+        "tiny",
+        "-Cincremental=/shared/incremental",
+    ]))
+    .failure();
+
+    assert!(out.stderr.contains("cargo-wtcache:"), "{out}");
+    assert!(!was_run(&compiler));
+}
+
+#[test]
+fn clippy_driver_copy_redirects_incremental_and_records_the_unit() {
+    let sb = Sandbox::new("wrapper-clippy-records");
+    let (worktree_folder, copy) = install_in_worktree_folder(&sb, "clippy-driver");
+    let driver = sb.fake_cargo(&sb.root.join("driver"));
+    let rustc = sb.real_rustc();
+
+    run(sb
+        .command(&copy, &sb.root)
+        .arg(&rustc)
+        .args([
+            "--crate-name=tiny",
+            "-Cextra-filename=-fedcba9876543210",
+            "-Cincremental=/shared/incremental",
+            "--out-dir=/o",
+        ])
+        .env("CARGO_WTCACHE_CLIPPY_DRIVER", &driver))
+    .success();
+
+    assert_eq!(
+        take_recorded_args(&driver),
+        [
+            text(&rustc).to_owned(),
+            "--crate-name=tiny".to_owned(),
+            "-Cextra-filename=-fedcba9876543210".to_owned(),
+            format!(
+                "-Cincremental={}",
+                text(&worktree_folder.join("incremental"))
+            ),
+            "--out-dir=/o".to_owned(),
+        ]
+    );
+    assert_eq!(
+        fs::read_to_string(worktree_folder.join("units")).unwrap(),
+        "tiny\t-fedcba9876543210\t/o\t\n"
+    );
 }
