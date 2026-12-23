@@ -1,11 +1,3 @@
-//! End-to-end harness for the launcher and wrapper tests (step 2b spec, section 4).
-//!
-//! - `Sandbox`: a fresh temp dir per test, and commands that run with a stripped, hermetic
-//!   environment (own cache dir, own `CARGO_HOME`, git identity and config from env, offline).
-//! - `FakeRepo`: a main clone (worktree A) and a second worktree B of a small Cargo workspace,
-//!   whose member depends on a path crate outside the repo (stands in for a registry crate).
-//! - Cache inspection based only on the spec's layout:
-//!   `<cache>/<repo-key>/{build, wt/<id>/{path, g0/rustc, g0/clippy-driver, isolated}}`.
 #![allow(dead_code)]
 
 use std::ffi::{OsStr, OsString};
@@ -19,17 +11,14 @@ use std::time::{Duration, SystemTime};
 pub const TOOL: &str = env!("CARGO_BIN_EXE_cargo-wtcache");
 pub const EXE: &str = std::env::consts::EXE_SUFFIX;
 
-/// What worktree A's and B's member crate print (`value=<value> dep=<dep>`).
 pub const VALUE_A: &str = "alpha";
 pub const VALUE_B: &str = "bravo";
-/// The workspace member and the shared path dependency outside the repo.
 pub const MEMBER: &str = "app";
 pub const DEP: &str = "shareddep";
 
 /// Added to a member's `lib.rs` to trigger `clippy::needless_return` (warn by default).
 pub const LINT: &str = "\npub fn lint_me() -> i32 {\n    return 1;\n}\n";
 
-/// The variables the member program reports (`ENV <name>=<value>`) when run with `--env`.
 pub const LEAK_VARS: &[&str] = &[
     "CARGO_BUILD_BUILD_DIR",
     "RUSTC_WORKSPACE_WRAPPER",
@@ -58,11 +47,9 @@ fn is_stripped(name: &OsStr) -> bool {
     STRIPPED_VARS.contains(&name.as_ref()) || STRIPPED_PREFIXES.iter().any(|p| name.starts_with(p))
 }
 
-// ---- sandbox ------------------------------------------------------------------------
-
 pub struct Sandbox {
     pub root: PathBuf,
-    /// The tool's cache root (`CARGO_WTCACHE_DIR`); not created by the harness.
+    /// Not created by the harness.
     pub cache: PathBuf,
     cargo_home: PathBuf,
     git_config: PathBuf,
@@ -91,7 +78,6 @@ impl Sandbox {
         }
     }
 
-    /// `program` in `dir`, with the stripped environment.
     pub fn command(&self, program: impl AsRef<OsStr>, dir: &Path) -> Command {
         let mut cmd = Command::new(program);
         cmd.current_dir(dir);
@@ -116,7 +102,7 @@ impl Sandbox {
         cmd
     }
 
-    /// `cargo-wtcache wtcache <args>` in `dir`, as cargo would invoke the subcommand.
+    /// Prepends `wtcache`, as cargo does when it runs the subcommand.
     pub fn tool_command<I, S>(&self, dir: &Path, args: I) -> Command
     where
         I: IntoIterator<Item = S>,
@@ -135,7 +121,6 @@ impl Sandbox {
         run(&mut self.tool_command(dir, args))
     }
 
-    /// Plain cargo (the one running this test suite), no tool involved.
     pub fn cargo<I, S>(&self, dir: &Path, args: I) -> Outcome
     where
         I: IntoIterator<Item = S>,
@@ -156,12 +141,11 @@ impl Sandbox {
         run(self.command(program, &self.root).args(args))
     }
 
-    /// `<sysroot>/bin/rustc` of the toolchain under test.
     pub fn real_rustc(&self) -> PathBuf {
         self.toolchain_bin("rustc")
     }
 
-    /// `<sysroot>/bin/rustdoc`: a toolchain program whose output differs from rustc's.
+    /// A toolchain program whose output differs from rustc's.
     pub fn real_rustdoc(&self) -> PathBuf {
         self.toolchain_bin("rustdoc")
     }
@@ -176,7 +160,6 @@ impl Sandbox {
             .join(format!("{stem}{EXE}"))
     }
 
-    /// Compiles the one-file Rust program `source` to `<dir>/<stem>[.exe]`.
     pub fn compile_program(&self, dir: &Path, stem: &str, source: &str) -> PathBuf {
         let src = dir.join(format!("{stem}.rs"));
         write(&src, source);
@@ -190,13 +173,10 @@ impl Sandbox {
         exe
     }
 
-    /// A fake `<dir>/cargo[.exe]` that records the args it gets; read them with
-    /// `take_recorded_args`.
     pub fn fake_cargo(&self, dir: &Path) -> PathBuf {
         self.compile_program(dir, "cargo", FAKE_CARGO)
     }
 
-    /// Panics with a clear message when clippy isn't installed for the toolchain.
     pub fn require_clippy(&self) {
         let out = self.cargo(&self.root, ["clippy", "--version"]);
         assert!(
@@ -206,7 +186,6 @@ impl Sandbox {
     }
 }
 
-/// The cargo binary running this test suite.
 fn cargo_bin() -> PathBuf {
     PathBuf::from(env!("CARGO"))
 }
@@ -219,7 +198,6 @@ fn toolchain_first_path() -> OsString {
     std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(&rest))).unwrap()
 }
 
-/// The harness's `PATH` with `dir` in front of it.
 pub fn path_with_first(dir: &Path) -> OsString {
     let rest = toolchain_first_path();
     std::env::join_paths(std::iter::once(dir.to_path_buf()).chain(std::env::split_paths(&rest)))
@@ -241,8 +219,6 @@ fn real_path(dir: &Path) -> PathBuf {
         fs::canonicalize(dir).unwrap()
     }
 }
-
-// ---- running processes ---------------------------------------------------------------
 
 pub struct Outcome {
     pub command: String,
@@ -315,16 +291,15 @@ pub fn spawn(cmd: &mut Command) -> std::io::Result<Child> {
     }
 }
 
-/// Whether cargo's output says `krate` was compiled / was fresh (`-v` prints `Fresh` lines).
 pub fn compiled(cargo_stderr: &str, krate: &str) -> bool {
     has_status_line(cargo_stderr, "Compiling", krate)
 }
 
+/// Needs `-v`: cargo prints `Fresh` lines only then.
 pub fn fresh(cargo_stderr: &str, krate: &str) -> bool {
     has_status_line(cargo_stderr, "Fresh", krate)
 }
 
-/// Whether `cargo check` output says `krate` was checked (not reused).
 pub fn checked(cargo_stderr: &str, krate: &str) -> bool {
     has_status_line(cargo_stderr, "Checking", krate)
 }
@@ -336,15 +311,12 @@ fn has_status_line(cargo_stderr: &str, status: &str, krate: &str) -> bool {
         .any(|line| line.trim_start().starts_with(&prefix))
 }
 
-// ---- files ---------------------------------------------------------------------------
-
 pub fn write(path: &Path, contents: &str) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, contents).unwrap();
 }
 
-/// Sets every file under `dir` (except `.git` and `target`) to a modification time one hour
-/// in the past, i.e. older than any build output made during the test.
+/// One hour back: older than any build output made during the test.
 pub fn make_old(dir: &Path) {
     let old = SystemTime::now() - Duration::from_secs(3600);
     for entry in fs::read_dir(dir).unwrap() {
@@ -362,7 +334,6 @@ pub fn make_old(dir: &Path) {
     }
 }
 
-/// Whether `dir` contains at least one file, at any depth. False when `dir` doesn't exist.
 pub fn has_files(dir: &Path) -> bool {
     let Ok(entries) = fs::read_dir(dir) else {
         return false;
@@ -377,14 +348,10 @@ pub fn same_path(a: &Path, b: &Path) -> bool {
     canonical(a) == canonical(b)
 }
 
-/// `path` as a Rust string literal, for embedding in a compiled helper program.
 pub fn rust_literal(path: &Path) -> String {
     format!("{:?}", path.to_str().unwrap())
 }
 
-// ---- fake programs -------------------------------------------------------------------
-
-/// Writes its args, one per line, to `<own path without extension>.args`, and exits 0.
 const FAKE_CARGO: &str = r#"use std::io::Write;
 
 fn main() {
@@ -396,8 +363,7 @@ fn main() {
 }
 "#;
 
-/// The args the fake cargo at `fake` was last run with. Removes the record, so the next call
-/// sees only a later run. Panics if the fake wasn't run.
+/// Removes the record, so the next call sees only a later run.
 pub fn take_recorded_args(fake: &Path) -> Vec<String> {
     let record = fake.with_extension("args");
     let contents =
@@ -406,22 +372,16 @@ pub fn take_recorded_args(fake: &Path) -> Vec<String> {
     contents.lines().map(str::to_owned).collect()
 }
 
-/// Whether the fake cargo at `fake` was run since its record was last taken.
 pub fn was_run(fake: &Path) -> bool {
     fake.with_extension("args").exists()
 }
 
-// ---- cache layout --------------------------------------------------------------------
-
-/// A per-worktree cache entry, `<cache>/<repo-key>/wt/<id>`.
 pub struct Entry {
     pub dir: PathBuf,
-    /// The worktree root recorded in `<dir>/path`.
     pub worktree: PathBuf,
 }
 
 impl Entry {
-    /// `<cache>/<repo-key>`.
     pub fn repo_dir(&self) -> &Path {
         self.dir.parent().unwrap().parent().unwrap()
     }
@@ -443,7 +403,6 @@ impl Entry {
     }
 }
 
-/// Every `<cache>/<repo-key>/wt/<id>` that holds a `path` file.
 pub fn entries(cache: &Path) -> Vec<Entry> {
     let mut found = Vec::new();
     for repo_dir in sub_dirs(cache) {
@@ -457,7 +416,6 @@ pub fn entries(cache: &Path) -> Vec<Entry> {
     found
 }
 
-/// The cache entry of `worktree`; panics unless there is exactly one.
 pub fn entry_for(cache: &Path, worktree: &Path) -> Entry {
     let all = entries(cache);
     let listing: Vec<_> = all
@@ -486,10 +444,6 @@ fn sub_dirs(dir: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-// ---- fake repo -----------------------------------------------------------------------
-
-/// `<root>/repo` (main clone, worktree A, prints `VALUE_A`), `<root>/wt-b` (worktree B, prints
-/// `VALUE_B`, committed on its own branch) and `<root>/dep` (path dependency outside the repo).
 pub struct FakeRepo {
     pub sandbox: Sandbox,
     pub a: PathBuf,
@@ -548,12 +502,10 @@ impl FakeRepo {
         make_old(&self.b);
     }
 
-    /// The member binary in `<worktree>/target/debug`.
     pub fn app(&self, worktree: &Path) -> PathBuf {
         worktree.join("target/debug").join(format!("{MEMBER}{EXE}"))
     }
 
-    /// Runs the member binary of `worktree`'s `./target` and returns its stdout.
     pub fn run_app(&self, worktree: &Path) -> String {
         let app = self.app(worktree);
         assert!(app.exists(), "{} was not built", app.display());
@@ -565,12 +517,10 @@ impl FakeRepo {
     }
 }
 
-/// What the member binary prints for `value` (followed by the dependency's name).
 pub fn value_line(value: &str) -> String {
     format!("value={value} dep={DEP}")
 }
 
-/// Writes the member's `lib.rs` in `worktree`: `value`, a doc line naming it, the env report.
 pub fn write_member_lib(worktree: &Path, value: &str, extra: &str) {
     let lib = format!(
         "/// Worktree value: {value}\npub const VALUE: &str = \"{value}\";\n{MEMBER_LIB_REST}{extra}"
@@ -620,7 +570,6 @@ mod tests {
 }
 "#;
 
-/// A standalone package outside any git repo, printing `plain=<value>`.
 pub fn write_plain_package(dir: &Path, value: &str) {
     write(&dir.join("Cargo.toml"), &package_manifest("plain", ""));
     write(

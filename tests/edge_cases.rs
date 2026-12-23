@@ -1,13 +1,8 @@
-//! Spec section 4 (and launcher rules 2.3, 2.4, 2.7): outside git, git errors, the main
-//! clone's name, an existing workspace wrapper, and awkward cache paths.
-
 mod harness;
 
 use harness::*;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
-
-// ---- outside git ----------------------------------------------------------------------
 
 #[test]
 fn outside_git_behaves_like_plain_cargo_and_creates_nothing_in_the_cache() {
@@ -119,7 +114,6 @@ fn toolchain_override_runs_cargo_from_path_not_the_cargo_env_var() {
     let env_cargo = sb.fake_cargo(&sb.root.join("env-bin"));
     let toolchain = "+nonexistent-tc";
 
-    // A pass-through run and a shared run.
     for args in [[toolchain, "--version"], [toolchain, "build"]] {
         run(sb
             .tool_command(&repo.a, args)
@@ -142,10 +136,6 @@ fn toolchain_override_runs_cargo_from_path_not_the_cargo_env_var() {
     }
 }
 
-// ---- the main clone names the repo folder --------------------------------------------
-
-/// Runs a shared build in `worktree` with `fake_cargo` as `$CARGO` and returns the worktree's
-/// `<cache>/<repo-key>`.
 fn repo_dir_of(sb: &Sandbox, fake_cargo: &Path, worktree: &Path) -> PathBuf {
     run(sb
         .tool_command(worktree, ["build"])
@@ -155,7 +145,6 @@ fn repo_dir_of(sb: &Sandbox, fake_cargo: &Path, worktree: &Path) -> PathBuf {
     entry_for(&sb.cache, worktree).repo_dir().to_path_buf()
 }
 
-/// `repo_dir` is named `<main clone folder name>-<16 lowercase hex digits>`.
 fn assert_named_after(repo_dir: &Path, main_clone: &Path) {
     let name = repo_dir.file_name().unwrap().to_str().unwrap();
     let prefix = format!("{}-", main_clone.file_name().unwrap().to_str().unwrap());
@@ -197,8 +186,6 @@ fn repo_folder_of_a_bare_repo_is_named_after_the_bare_repo() {
 
     assert_named_after(&repo_dir_of(sb, &fake_cargo, &worktree), &bare);
 }
-
-// ---- an existing workspace wrapper ----------------------------------------------------
 
 const WRAPPER_IN_CONFIG: &str = "[build]\nrustc-workspace-wrapper = \"/nonexistent/wrapper\"\n";
 
@@ -290,8 +277,6 @@ fn isolated_subcommand_with_a_workspace_wrapper_is_not_refused() {
     assert!(out.stdout.contains("Cargo.toml"), "{out}");
 }
 
-// ---- awkward cache path ---------------------------------------------------------------
-
 #[test]
 fn cache_path_with_a_space_and_a_single_quote_works_end_to_end() {
     // Needs clippy installed (`rustup component add clippy`) for the clippy step.
@@ -350,13 +335,11 @@ fn cache_path_with_a_backslash_and_a_double_quote_reaches_cargo_as_valid_toml() 
         }
     }
 
-    // And real cargo accepts them.
     let out = sb.tool(&repo.a, ["run"]).success();
     assert!(out.stdout.contains(&value_line(VALUE_A)), "{out}");
     assert!(has_files(&entry_for(&sb.cache, &repo.a).shared_build_dir()));
 }
 
-/// The value of the one `--config <key>=<value>` pair in `args`.
 #[cfg(unix)]
 fn config_value(args: &[String], key: &str) -> String {
     let prefix = format!("{key}=");
@@ -373,8 +356,6 @@ fn config_value(args: &[String], key: &str) -> String {
     values[0].to_owned()
 }
 
-/// Decodes `literal` as a TOML 1.0 basic string (`"..."` with backslash escapes); `None` if
-/// it isn't one.
 #[cfg(unix)]
 fn decode_basic_string(literal: &str) -> Option<String> {
     let body = literal.strip_prefix('"')?.strip_suffix('"')?;
@@ -403,7 +384,6 @@ fn decode_basic_string(literal: &str) -> Option<String> {
     Some(decoded)
 }
 
-/// The character named by the next `digits` hex digits of a `\u`/`\U` escape.
 #[cfg(unix)]
 fn unicode_escape(chars: &mut std::str::Chars, digits: usize) -> Option<char> {
     let hex: String = chars.by_ref().take(digits).collect();

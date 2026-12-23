@@ -1,9 +1,6 @@
-//! Classifies the cargo args the tool was invoked with.
-
 use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
 
-/// How a cargo invocation is run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Class {
     /// Uses the repo's shared build dir.
@@ -12,7 +9,6 @@ pub enum Class {
     Clippy,
     /// Uses the worktree's own build dir.
     Isolated,
-    /// Goes straight to the real cargo.
     PassThrough,
 }
 
@@ -25,9 +21,7 @@ pub struct Route {
     pub subcommand: Option<OsString>,
     /// Value of `--manifest-path` after the subcommand, before `--`.
     pub manifest_path: Option<PathBuf>,
-    /// Value of the global `-C` option.
     pub dir: Option<PathBuf>,
-    /// The args to forward to cargo, verbatim.
     pub args: Vec<OsString>,
 }
 
@@ -84,7 +78,6 @@ pub(crate) fn subcommand_index(args: &[OsString]) -> Option<usize> {
     scan_prefix(args).subcommand
 }
 
-/// What the args before the subcommand say.
 struct Prefix {
     subcommand: Option<usize>,
     dir: Option<PathBuf>,
@@ -123,21 +116,19 @@ fn is_toolchain(arg: &OsStr) -> bool {
     arg.as_encoded_bytes().starts_with(b"+")
 }
 
-/// `-v`, `-vv`, ... or another boolean global flag.
 fn is_bool_global(arg: &OsStr) -> bool {
     let bytes = arg.as_encoded_bytes();
     let verbose = bytes.len() > 1 && bytes[0] == b'-' && bytes[1..].iter().all(|&b| b == b'v');
     verbose || BOOL_GLOBALS.iter().any(|f| arg == *f)
 }
 
-/// `--color=v`, `--config=v` or `-Zflag` (`-Cdir` is handled separately).
+/// `-Cdir` is handled separately.
 fn is_attached_value_global(arg: &OsStr) -> bool {
     ["--color=", "--config=", "-Z"]
         .iter()
         .any(|p| strip_prefix(arg, p).is_some())
 }
 
-/// What the args between the subcommand and `--` say.
 #[derive(Default)]
 struct Suffix {
     manifest_path: Option<PathBuf>,
@@ -165,7 +156,6 @@ fn scan_suffix(args: &[OsString]) -> Suffix {
     suffix
 }
 
-/// The rest of `arg` after the ASCII `prefix`, if `arg` starts with it.
 pub(crate) fn strip_prefix<'a>(arg: &'a OsStr, prefix: &str) -> Option<&'a OsStr> {
     debug_assert!(!prefix.is_empty() && prefix.is_ascii());
     let rest = arg.as_encoded_bytes().strip_prefix(prefix.as_bytes())?;

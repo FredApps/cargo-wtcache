@@ -18,8 +18,7 @@ use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::path::Path;
 
-/// Runs the binary in the mode its file stem names: the `rustc` or
-/// `clippy-driver` wrapper copy, or else the launcher (`cargo wtcache`).
+/// The wrapper copies are this binary under another name: its file stem picks the mode.
 pub fn main() -> ! {
     let mut args = std::env::args_os();
     let argv0 = args.next().unwrap_or_default();
@@ -34,7 +33,6 @@ pub fn main() -> ! {
     std::process::exit(1)
 }
 
-/// A message for stderr, prefixed with `cargo-wtcache:`.
 struct Error(String);
 
 impl Error {

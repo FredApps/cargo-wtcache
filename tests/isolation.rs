@@ -1,7 +1,5 @@
-//! Spec section 4: worktrees share one cache, but never reuse each other's builds.
-//!
-//! Every test builds worktree A first, then gives B's sources modification times older than
-//! A's outputs: the condition under which a plain shared build dir serves A's build to B.
+//! Each test builds A first, then ages B's sources below A's outputs: the condition under
+//! which a plain shared build dir serves A's build to B.
 
 mod harness;
 
@@ -64,7 +62,6 @@ fn each_worktree_gets_its_own_build_and_dependencies_are_shared() {
     assert_wrapper_copies(&b_entry);
 }
 
-/// The wrapper copies are byte copies of the tool's own binary.
 fn assert_wrapper_copies(entry: &Entry) {
     let tool = std::fs::read(TOOL).unwrap();
     for wrapper in [entry.rustc_wrapper(), entry.clippy_wrapper()] {
@@ -79,8 +76,8 @@ fn outdated_wrapper_copies_are_replaced_even_when_newer_than_the_tool() {
     let sb = &repo.sandbox;
     sb.tool(&repo.a, ["build"]).success();
 
-    // Stand-ins for copies left by another tool version, with file times in the future:
-    // one the same size as the tool (one byte changed), one of another size.
+    // Copies from another tool version with future file times, one the same size as the
+    // tool: only a byte comparison catches both.
     let a_entry = entry_for(&sb.cache, &repo.a);
     let mut same_size = std::fs::read(TOOL).unwrap();
     let middle = same_size.len() / 2;
@@ -97,10 +94,8 @@ fn outdated_wrapper_copies_are_replaced_even_when_newer_than_the_tool() {
     assert_wrapper_copies(&a_entry);
 }
 
-/// Spec 2.5: a launcher must replace a copy that another build is running at that moment
-/// (temp file, then rename). Linux only: there, writing in place to a running executable
-/// always fails with "text file busy", so a copy written straight to its final path fails
-/// every time. macOS allows that write, and Windows allows neither the write nor the rename.
+/// Linux only: there, writing in place to a running executable always fails ("text file
+/// busy"), so only temp file + rename passes. macOS allows the write; Windows allows neither.
 #[cfg(target_os = "linux")]
 #[test]
 fn wrapper_copies_that_are_running_are_replaced() {

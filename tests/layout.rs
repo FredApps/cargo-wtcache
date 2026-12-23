@@ -1,27 +1,3 @@
-//! Spec section 5: cache root and per-repo / per-worktree paths.
-//!
-//! Expected public API (`cargo_wtcache::layout`):
-//!
-//! ```ignore
-//! #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-//! pub enum Os { Linux, MacOs, Windows }
-//! impl Os { pub fn current() -> Os; }
-//!
-//! // None when no cache folder can be determined (e.g. HOME / LOCALAPPDATA unset).
-//! pub fn cache_root(os: Os, env: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf>;
-//!
-//! pub fn worktree_paths(root: &Path, repo_key: &str, worktree_id: &str, os: Os) -> WorktreePaths;
-//!
-//! #[derive(Debug, Clone, PartialEq, Eq)]
-//! pub struct WorktreePaths {
-//!     pub build_dir: PathBuf,      // <root>/<repo-key>/build
-//!     pub path_file: PathBuf,      // <root>/<repo-key>/wt/<id>/path
-//!     pub rustc_wrapper: PathBuf,  // <root>/<repo-key>/wt/<id>/g0/rustc[.exe]
-//!     pub clippy_wrapper: PathBuf, // <root>/<repo-key>/wt/<id>/g0/clippy-driver[.exe]
-//!     pub isolated_dir: PathBuf,   // <root>/<repo-key>/wt/<id>/isolated
-//! }
-//! ```
-//!
 //! The OS is a parameter so the macOS and Windows rules are tested on every host.
 
 mod common;
@@ -30,8 +6,6 @@ use cargo_wtcache::key::{standalone_key, worktree_id};
 use cargo_wtcache::layout::{Os, WorktreePaths, cache_root, worktree_paths};
 use common::env;
 use std::path::{Path, PathBuf};
-
-// ---- cache root -------------------------------------------------------------
 
 #[test]
 fn cargo_wtcache_dir_is_used_as_is() {
@@ -175,8 +149,6 @@ fn current_os_is_macos() {
 fn current_os_is_windows() {
     assert_eq!(Os::current(), Os::Windows);
 }
-
-// ---- per-repo / per-worktree paths ------------------------------------------
 
 const KEY: &str = "my-repo-15e871f4b121395a";
 const ID: &str = "22a24b24dada38af";

@@ -12,14 +12,10 @@ const ENV_VARS: &[&str] = &[
     "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER",
 ];
 
-/// Where an existing workspace wrapper was found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WrapperSource {
-    /// Name of the env var that is set.
     Env(String),
-    /// The `--config` value that sets it.
     ConfigArg(String),
-    /// The config file that sets it.
     ConfigFile(PathBuf),
 }
 
@@ -42,9 +38,6 @@ impl fmt::Display for WrapperSource {
     }
 }
 
-/// Finds a non-empty `build.rustc-workspace-wrapper` in the env, the routed
-/// `args`, or the Cargo config files seen from `start_dir`.
-///
 /// The parent walk stops at `ceiling` (inclusive), or at the filesystem root.
 pub fn find_wrapper(
     args: &[OsString],
@@ -104,8 +97,6 @@ fn config_file_wrapper(
         .map(WrapperSource::ConfigFile)
 }
 
-/// Whether one Cargo config file sets a non-empty `build.rustc-workspace-wrapper`.
-///
 /// A line-based reading of the TOML: enough for `[build]` tables, dotted and
 /// quoted keys, and inline tables written on one line.
 pub fn config_sets_wrapper(contents: &str) -> bool {
@@ -130,8 +121,6 @@ pub fn config_sets_wrapper(contents: &str) -> bool {
 
 const WRAPPER_KEY: [&str; 2] = ["build", "rustc-workspace-wrapper"];
 
-/// Whether giving the full `key` the TOML `value` sets the wrapper, directly
-/// or through (nested) inline tables.
 fn sets_wrapper(key: &[String], value: &str) -> bool {
     if key == WRAPPER_KEY {
         return !is_empty_string(value);
@@ -146,7 +135,7 @@ fn sets_wrapper(key: &[String], value: &str) -> bool {
     }
 }
 
-/// The `key = value` entries of an inline table, `body` starting after its `{`.
+/// `body` starts after the table's `{`.
 fn inline_table_entries(mut body: &str) -> Vec<(Vec<String>, &str)> {
     let mut entries = Vec::new();
     while let Some((key, value)) = parse_key_value(body) {
@@ -160,8 +149,6 @@ fn inline_table_entries(mut body: &str) -> Vec<(Vec<String>, &str)> {
     entries
 }
 
-/// Length of the TOML value at the start of `value`: up to the `,` or `}`
-/// that ends it, skipping over strings, arrays and inline tables.
 fn value_end(value: &str) -> usize {
     let mut depth = 0usize;
     let mut quote = None;
@@ -184,14 +171,12 @@ fn value_end(value: &str) -> usize {
     value.len()
 }
 
-/// `key = value` -> the key's parts and the value (with any text after it).
+/// The returned value keeps any text after it.
 fn parse_key_value(line: &str) -> Option<(Vec<String>, &str)> {
     let (key, rest) = parse_key(line)?;
     Some((key, rest.strip_prefix('=')?.trim_start()))
 }
 
-/// The unquoted parts of the dotted TOML key at the start of `s`, and the rest
-/// of `s`.
 fn parse_key(s: &str) -> Option<(Vec<String>, &str)> {
     let mut parts = Vec::new();
     let mut rest = s;
@@ -206,8 +191,6 @@ fn parse_key(s: &str) -> Option<(Vec<String>, &str)> {
     }
 }
 
-/// The bare, `"basic"` or `'literal'` key part at the start of `s`, and the
-/// rest of `s`.
 fn parse_key_part(s: &str) -> Option<(String, &str)> {
     if let Some(quoted) = s.strip_prefix('"') {
         parse_basic_string(quoted)
@@ -221,9 +204,8 @@ fn parse_key_part(s: &str) -> Option<(String, &str)> {
     }
 }
 
-/// The contents of a basic string, `s` starting after its opening `"`, and the
-/// rest of `s`. An escape keeps just the escaped character: exact for `\"` and
-/// `\\`, the only escapes that matter for the keys looked for here.
+/// `s` starts after the opening `"`. An escape keeps just the escaped character: exact
+/// for `\"` and `\\`, the only escapes that matter for the keys looked for here.
 fn parse_basic_string(s: &str) -> Option<(String, &str)> {
     let mut contents = String::new();
     let mut chars = s.char_indices();
@@ -237,7 +219,6 @@ fn parse_basic_string(s: &str) -> Option<(String, &str)> {
     None
 }
 
-/// Whether a TOML value starts with an empty single-line string.
 fn is_empty_string(value: &str) -> bool {
     (value.starts_with("\"\"") && !value.starts_with("\"\"\""))
         || (value.starts_with("''") && !value.starts_with("'''"))

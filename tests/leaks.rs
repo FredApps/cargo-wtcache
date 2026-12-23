@@ -1,12 +1,11 @@
-//! Spec section 4: programs started by `run` / `test` inherit none of the tool's settings,
-//! so a nested plain `cargo` can't pick up the shared build dir or the wrapper.
+//! Programs started by `run` / `test` must inherit none of the tool's settings, so a nested
+//! plain `cargo` can't pick up the shared build dir or the wrapper.
 
 mod harness;
 
 use harness::*;
 use std::path::Path;
 
-/// The `<name>=<value>` part of each `ENV ` line the member program printed.
 fn env_reports(stdout: &str) -> Vec<&str> {
     // libtest may print its own text before ours on the same line.
     stdout

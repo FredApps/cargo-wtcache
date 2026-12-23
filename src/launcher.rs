@@ -1,5 +1,3 @@
-//! `cargo wtcache <cargo args>`: runs cargo with the worktree's cache settings.
-
 use crate::exec::exec;
 use crate::layout::{self, Os, WorktreePaths};
 use crate::route::{Class, Route, route};
@@ -41,9 +39,7 @@ pub fn launch(args: &[OsString]) -> Never {
     exec(cargo_command(&route, &paths)?)
 }
 
-/// Where cargo looks for the workspace: the `--manifest-path` folder, else the
-/// `-C` dir, else the current dir (a relative manifest path is relative to the
-/// `-C` dir, as cargo changes to it first).
+/// A relative manifest path is relative to the `-C` dir, as cargo changes to it first.
 fn start_dir(route: &Route, current_dir: &Path) -> PathBuf {
     let base = match &route.dir {
         Some(dir) => current_dir.join(dir),
@@ -104,9 +100,6 @@ fn plain_cargo(route: &Route) -> Command {
     cmd
 }
 
-/// `cargo [+tc] --config <build dir> --config <wrapper> <args>`, where `args`
-/// start with `+tc` when the route has one.
-///
 /// Passed as `--config`, not env vars, so programs run by `run` and `test`
 /// don't inherit them.
 fn cargo_with_cache(
@@ -131,7 +124,6 @@ fn cargo_with_cache(
     Ok(cmd)
 }
 
-/// `key="path"`, the path as a TOML string.
 fn config(key: &str, path: &Path) -> Result<String> {
     let path = path.to_str().ok_or_else(|| {
         Error::new(format_args!(
@@ -142,7 +134,6 @@ fn config(key: &str, path: &Path) -> Result<String> {
     Ok(format!("{key}={}", toml::basic_string(path)))
 }
 
-/// `<sysroot>/bin/clippy-driver` of the toolchain cargo will use.
 fn real_clippy_driver(route: &Route) -> Result<PathBuf> {
     let rustc = env::var_os("RUSTC")
         .filter(|v| !v.is_empty())

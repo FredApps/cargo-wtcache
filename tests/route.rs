@@ -1,25 +1,3 @@
-//! Spec section 1: argument routing.
-//!
-//! Expected public API (`cargo_wtcache::route`):
-//!
-//! ```ignore
-//! pub fn route(args: &[OsString]) -> Route;
-//!     // `args` = argv without argv[0]; a leading literal "wtcache" is dropped.
-//!
-//! #[derive(Debug, Clone, PartialEq, Eq)]
-//! pub struct Route {
-//!     pub class: Class,
-//!     pub toolchain: Option<OsString>,     // "+nightly" (with the '+'), only if it is the first arg
-//!     pub subcommand: Option<OsString>,    // as written, e.g. "b" (aliases are not expanded)
-//!     pub manifest_path: Option<PathBuf>,  // value of --manifest-path after the subcommand, before "--"
-//!     pub dir: Option<PathBuf>,            // value of the global -C option (before the subcommand only)
-//!     pub args: Vec<OsString>,             // the args to forward to cargo, verbatim ("wtcache" dropped)
-//! }
-//!
-//! #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-//! pub enum Class { Shared, Clippy, Isolated, PassThrough }
-//! ```
-
 mod common;
 
 use cargo_wtcache::route::{Class, Route, route};
@@ -38,8 +16,6 @@ fn class_of(args: &[&str]) -> Class {
     via_cargo(args).class
 }
 
-// ---- the leading "wtcache" word -------------------------------------------
-
 #[test]
 fn drops_the_wtcache_word_cargo_inserts() {
     let r = via_cargo(&["build", "--release"]);
@@ -55,8 +31,6 @@ fn works_when_run_directly_without_the_wtcache_word() {
     assert_eq!(r.subcommand, Some(OsString::from("build")));
     assert_eq!(r.class, Class::Shared);
 }
-
-// ---- subcommand classes ----------------------------------------------------
 
 #[test]
 fn shared_subcommands() {
@@ -114,8 +88,6 @@ fn unknown_and_third_party_subcommands_are_isolated() {
     }
 }
 
-// ---- pass-through ----------------------------------------------------------
-
 #[test]
 fn no_args_at_all_passes_through() {
     assert_eq!(route(&[]).class, Class::PassThrough);
@@ -165,8 +137,6 @@ fn pass_through_with_toolchain_and_global_options() {
     );
 }
 
-// ---- everything after `--` is opaque ---------------------------------------
-
 #[test]
 fn help_and_version_after_double_dash_do_not_pass_through() {
     assert_eq!(class_of(&["run", "--", "--help"]), Class::Shared);
@@ -196,8 +166,6 @@ fn dash_c_after_double_dash_is_ignored() {
     assert_eq!(via_cargo(&["rustc", "--", "-C", "opt-level=3"]).dir, None);
     assert_eq!(via_cargo(&["run", "--", "-Ctarget-cpu=native"]).dir, None);
 }
-
-// ---- toolchain -------------------------------------------------------------
 
 #[test]
 fn leading_plus_arg_is_the_toolchain_and_stays_first() {
@@ -232,8 +200,6 @@ fn plus_arg_after_a_global_option_is_not_a_toolchain() {
 fn no_toolchain_by_default() {
     assert_eq!(via_cargo(&["build"]).toolchain, None);
 }
-
-// ---- global options before the subcommand ----------------------------------
 
 #[test]
 fn boolean_global_options_are_skipped() {
@@ -322,8 +288,6 @@ fn toolchain_then_global_options_then_subcommand() {
     assert_eq!(r.args, os(&args));
 }
 
-// ---- -C <dir> ----------------------------------------------------------------
-
 #[test]
 fn dash_c_value_is_captured_in_all_forms() {
     assert_eq!(
@@ -340,8 +304,6 @@ fn dash_c_value_is_captured_in_all_forms() {
 fn no_dash_c_by_default() {
     assert_eq!(via_cargo(&["build"]).dir, None);
 }
-
-// ---- --manifest-path -------------------------------------------------------------
 
 #[test]
 fn manifest_path_after_the_subcommand_is_captured() {
@@ -393,8 +355,6 @@ fn manifest_path_for_clippy_and_isolated_subcommands() {
 fn no_manifest_path_by_default() {
     assert_eq!(via_cargo(&["build", "--release"]).manifest_path, None);
 }
-
-// ---- args are forwarded verbatim -----------------------------------------------------
 
 #[test]
 fn args_are_preserved_verbatim() {
@@ -456,8 +416,6 @@ fn non_utf8_args_are_preserved() {
     assert_eq!(r.manifest_path, Some(PathBuf::from(manifest)));
     assert_eq!(r.class, Class::Shared);
 }
-
-// ---- clippy --explain (step 2b) ---------------------------------------------------------
 
 #[test]
 fn clippy_explain_passes_through_verbatim() {

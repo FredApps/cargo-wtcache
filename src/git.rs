@@ -1,17 +1,13 @@
-//! Finding the git worktree a dir belongs to, by running `git`.
-
 use crate::{Error, Result};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 pub struct Worktree {
-    /// The worktree's top-level dir.
     pub root: PathBuf,
-    /// The repo's main clone: shared by all its worktrees.
+    /// Shared by all of the repo's worktrees.
     pub main_clone: PathBuf,
 }
 
-/// The worktree containing `dir`, or `None` when `dir` is not in a git repo.
 pub fn worktree_of(dir: &Path) -> Result<Option<Worktree>> {
     let output = Command::new("git")
         .arg("-C")

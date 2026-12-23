@@ -1,32 +1,3 @@
-//! Spec section 6: refusing an existing workspace wrapper.
-//!
-//! Expected public API (`cargo_wtcache::guard`):
-//!
-//! ```ignore
-//! #[derive(Debug, Clone, PartialEq, Eq)]
-//! pub enum WrapperSource {
-//!     Env(String),         // name of the env var that is set
-//!     ConfigArg(String),   // the `--config` value that sets it, e.g. `build.rustc-workspace-wrapper="/w"`
-//!     ConfigFile(PathBuf), // the config file that sets it
-//! }
-//! impl std::fmt::Display for WrapperSource { /* the refusal message; names where it was found */ }
-//!
-//! // `args` = the routed args (`Route::args`). Config files: `.cargo/config.toml` / `.cargo/config`
-//! // in `start_dir` and each parent dir, then `config.toml` / `config` in `cargo_home`.
-//! // `ceiling`: the last dir the parent walk visits (inclusive). The launcher passes `None`
-//! // (walk to the filesystem root); tests pass their scratch dir so host config files are never read.
-//! pub fn find_wrapper(
-//!     args: &[OsString],
-//!     env: impl Fn(&str) -> Option<OsString>,
-//!     start_dir: &Path,
-//!     cargo_home: &Path,
-//!     ceiling: Option<&Path>,
-//! ) -> Option<WrapperSource>;
-//!
-//! // Whether the contents of one Cargo config file set a non-empty build.rustc-workspace-wrapper.
-//! pub fn config_sets_wrapper(contents: &str) -> bool;
-//! ```
-
 mod common;
 
 use cargo_wtcache::guard::{WrapperSource, config_sets_wrapper, find_wrapper};
@@ -36,8 +7,7 @@ use std::path::{Path, PathBuf};
 
 const BUILD_TABLE: &str = "[build]\nrustc-workspace-wrapper = \"/usr/local/bin/my-wrapper\"\n";
 
-/// A start dir (`<scratch>/repo/crates/app`) and a cargo home (`<scratch>/cargo-home`),
-/// both existing and free of config files. The parent walk stops at `<scratch>`.
+/// The parent walk stops at `<scratch>`, so host config files are never read.
 struct Dirs {
     root: PathBuf,
     start: PathBuf,
@@ -58,7 +28,6 @@ impl Dirs {
         }
     }
 
-    /// Writes `contents` to `<dir>/<rel>` and returns the file's path.
     fn write(&self, dir: &Path, rel: &str, contents: &str) -> PathBuf {
         let file = dir.join(rel);
         fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -70,7 +39,6 @@ impl Dirs {
         self.find_below(&self.root, args, vars)
     }
 
-    /// Like `find`, but the parent walk stops at `ceiling` instead of `<scratch>`.
     fn find_below(
         &self,
         ceiling: &Path,
@@ -86,8 +54,6 @@ impl Dirs {
         )
     }
 }
-
-// ---- nothing set --------------------------------------------------------------
 
 #[test]
 fn nothing_set_finds_nothing() {
@@ -115,8 +81,6 @@ fn other_wrapper_settings_are_not_workspace_wrappers() {
         None
     );
 }
-
-// ---- environment ----------------------------------------------------------------
 
 #[test]
 fn rustc_workspace_wrapper_env() {
@@ -155,8 +119,6 @@ fn env_message_names_the_variable() {
     let msg = WrapperSource::Env("RUSTC_WORKSPACE_WRAPPER".into()).to_string();
     assert!(msg.contains("RUSTC_WORKSPACE_WRAPPER"), "{msg}");
 }
-
-// ---- --config args --------------------------------------------------------------
 
 #[test]
 fn config_arg_before_the_subcommand() {
@@ -234,8 +196,6 @@ fn config_arg_message_mentions_config() {
     let msg = WrapperSource::ConfigArg("build.rustc-workspace-wrapper=\"/w\"".into()).to_string();
     assert!(msg.contains("--config"), "{msg}");
 }
-
-// ---- config files ---------------------------------------------------------------
 
 #[test]
 fn config_toml_in_start_dir() {
@@ -379,8 +339,6 @@ fn any_source_is_found_when_several_are_set() {
     assert!(found.is_some());
 }
 
-// ---- parsing one config file ------------------------------------------------------
-
 #[test]
 fn key_under_build_table() {
     assert!(config_sets_wrapper(BUILD_TABLE));
@@ -466,8 +424,6 @@ fn commented_out_key_does_not_count() {
         "# build.rustc-workspace-wrapper = \"/w\"\n"
     ));
 }
-
-// ---- more TOML forms (step 2b) ----------------------------------------------------------
 
 #[test]
 fn inline_build_table() {

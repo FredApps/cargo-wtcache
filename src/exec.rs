@@ -1,10 +1,7 @@
-//! Running a program in place of this process.
-
 use crate::{Error, Never};
 use std::io;
 use std::process::Command;
 
-/// Replaces this process with `cmd`; returns only if it can't be started.
 #[cfg(unix)]
 pub fn exec(mut cmd: Command) -> Never {
     use std::os::unix::process::CommandExt;
@@ -12,8 +9,7 @@ pub fn exec(mut cmd: Command) -> Never {
     Err(cannot_run(&cmd, error))
 }
 
-/// Runs `cmd` as a child and exits with its exit code (Windows has no `exec`);
-/// returns only if it can't be started.
+/// Windows has no `exec`: runs `cmd` as a child and exits with its exit code.
 #[cfg(windows)]
 pub fn exec(mut cmd: Command) -> Never {
     let mut child = cmd.spawn().map_err(|e| cannot_run(&cmd, e))?;

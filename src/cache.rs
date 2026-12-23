@@ -1,13 +1,9 @@
-//! Preparing a worktree's cache entry.
-
 use crate::layout::WorktreePaths;
 use crate::{Error, Result};
 use std::fs;
 use std::io;
 use std::path::Path;
 
-/// Creates the entry's dirs, records the worktree root, and installs the
-/// wrapper copies of the running executable.
 pub fn prepare(paths: &WorktreePaths, worktree_root: &Path) -> Result<()> {
     create_dir(&paths.build_dir)?;
     create_dir(&paths.isolated_dir)?;
@@ -26,7 +22,6 @@ fn record_worktree_root(path_file: &Path, worktree_root: &Path) -> Result<()> {
     .map_err(|e| cannot_write(path_file, e))
 }
 
-/// Copies the running executable to each of `wrappers` that differs from it.
 fn install_wrappers(wrappers: &[&Path]) -> Result<()> {
     let exe = std::env::current_exe()
         .map_err(|e| Error::new(format_args!("cannot find the running executable: {e}")))?;
@@ -46,11 +41,9 @@ fn install_wrappers(wrappers: &[&Path]) -> Result<()> {
     Ok(())
 }
 
-/// Writes `dest` by filling a temp file next to it and renaming that over
-/// `dest`, so neither a concurrent launcher nor a running copy ever sees a
-/// half-written file. `expected` is what `fill` writes: if the rename fails
-/// but `dest` already holds it (a racing launcher won, and on Windows a
-/// running copy cannot be replaced), that counts as success.
+/// Temp file + rename, so no concurrent launcher or running copy sees a half-written file.
+/// A failed rename is fine if `dest` already holds `expected` (a racing launcher won, or
+/// Windows can't replace a running copy).
 fn replace_file(
     dest: &Path,
     expected: &[u8],

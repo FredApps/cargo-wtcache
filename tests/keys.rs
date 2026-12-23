@@ -1,19 +1,5 @@
-//! Spec section 4: FNV-1a hash, repo key, worktree id.
-//!
-//! Expected public API (`cargo_wtcache::key`):
-//!
-//! ```ignore
-//! pub fn fnv1a64(bytes: &[u8]) -> u64;
-//! pub fn hash_path(path: &Path) -> String;       // fnv1a64 of the lossy UTF-8 string form, 16 lowercase hex digits
-//! pub fn repo_key(main_clone: &Path) -> String;  // "<main clone folder name>-<hash_path(main_clone)>"
-//! pub fn worktree_id(worktree_root: &Path) -> String;  // hash_path(worktree_root)
-//! pub fn standalone_key(dir: &Path) -> String;   // key of a manifest/-C dir outside any git repo: hash_path(dir)
-//! ```
-//!
-//! Hash values: "", "a" and "foobar" are the published FNV-1a 64 test vectors
-//! (http://www.isthe.com/chongo/tech/comp/fnv/). The path hashes were computed with an
-//! independent Python FNV-1a 64 (offset 0xcbf29ce484222325, prime 0x100000001b3) over the
-//! UTF-8 bytes of the path.
+//! "", "a" and "foobar" are the published FNV-1a 64 test vectors; the path hashes were
+//! computed with an independent Python FNV-1a 64 over the path's UTF-8 bytes.
 
 use cargo_wtcache::key::{fnv1a64, hash_path, repo_key, standalone_key, worktree_id};
 use std::path::Path;

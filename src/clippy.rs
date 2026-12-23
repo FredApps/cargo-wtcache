@@ -1,5 +1,4 @@
-//! Turns a `clippy` invocation into `cargo check` args plus `CLIPPY_ARGS`,
-//! the way the real `cargo-clippy` does.
+//! Emulates the real `cargo-clippy`: `cargo check` args plus `CLIPPY_ARGS`.
 
 use crate::route::subcommand_index;
 use std::ffi::OsString;
@@ -9,9 +8,7 @@ const HACKERY: &str = "__CLIPPY_HACKERY__";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClippyArgs {
-    /// Args for cargo, with `clippy` replaced by `check`.
     pub cargo_args: Vec<OsString>,
-    /// Value for the `CLIPPY_ARGS` env var.
     pub clippy_args: String,
 }
 

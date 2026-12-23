@@ -1,7 +1,4 @@
-//! Spec section 4: clippy through the tool.
-//!
-//! Most tests here need clippy installed for the toolchain (`rustup component add clippy`);
-//! `require_clippy` fails with that message when it isn't.
+//! Most tests need clippy installed; `require_clippy` fails with how to install it.
 
 mod harness;
 
@@ -67,7 +64,6 @@ fn clippy_missing_from_the_sysroot_of_rustc_env_var_is_a_clear_error() {
 
 #[test]
 fn toolchain_override_reaches_the_sysroot_query() {
-    // The real clippy-driver must come from the requested toolchain's sysroot.
     let repo = FakeRepo::new("clippy-toolchain-sysroot");
     let sb = &repo.sandbox;
     let path_cargo = sb.fake_cargo(&sb.root.join("path-bin"));
@@ -98,8 +94,7 @@ fn toolchain_override_reaches_the_sysroot_query() {
     );
 }
 
-/// `record_args()`: writes the program's args, one per line, where `take_recorded_args`
-/// reads them (`<own path without extension>.args`).
+/// Records args where `take_recorded_args` reads them.
 const RECORD_ARGS: &str = r#"fn record_args() {
     use std::io::Write;
     let record = std::env::current_exe().unwrap().with_extension("args");

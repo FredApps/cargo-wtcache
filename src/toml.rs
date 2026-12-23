@@ -1,5 +1,3 @@
-//! TOML string escaping.
-
 use std::fmt::Write;
 
 /// `s` as a TOML 1.0 basic string, surrounding quotes included.

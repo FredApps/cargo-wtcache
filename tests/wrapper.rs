@@ -1,16 +1,11 @@
-//! Spec sections 1 and 3: the binary acts as a wrapper when its file stem is `rustc` or
-//! `clippy-driver`. Cargo calls a workspace wrapper as `<wrapper> <real rustc> <rustc args...>`.
-//!
-//! Expected values come from running the real program directly with the same args. Where
-//! the program run matters, it is the toolchain's rustdoc: its `-V` output differs from what
-//! `rustc` and `clippy-driver` (which print the same) would print.
+//! Expected values come from running the real program with the same args. Where the program
+//! matters it is rustdoc, whose `-V` output differs from rustc's and clippy-driver's.
 
 mod harness;
 
 use harness::*;
 use std::path::PathBuf;
 
-/// A copy of the tool's binary at `<root>/bin/<stem>[.exe]`.
 fn install_copy(sb: &Sandbox, stem: &str) -> PathBuf {
     let copy = sb.root.join("bin").join(format!("{stem}{EXE}"));
     std::fs::create_dir_all(copy.parent().unwrap()).unwrap();

@@ -1,18 +1,5 @@
-//! Spec section 3: TOML basic-string escaping.
-//!
-//! Expected public API (`cargo_wtcache::toml`):
-//!
-//! ```ignore
-//! pub fn basic_string(s: &str) -> String; // the TOML basic string, surrounding quotes included
-//! ```
-//!
-//! Expected values follow the TOML 1.0 basic-string rules: `"` and `\` must be escaped;
-//! control chars U+0000..=U+0008, U+000A..=U+001F and U+007F must be escaped, either with a
-//! short escape (`\b \t \n \f \r`) or `\uXXXX`; tab may stay literal; everything else may stay
-//! literal or use `\uXXXX` / `\UXXXXXXXX`. Where TOML allows several spellings the test accepts
-//! each of them. Every expected spelling below was checked to parse back to the input with
-//! Python's `tomllib` (`tomllib.loads("k = " + expected)["k"] == input`), and the raw-control-char
-//! spellings were checked to be rejected by it.
+//! Expected values follow the TOML 1.0 basic-string rules, accepting each spelling TOML
+//! allows; every spelling was checked against Python's `tomllib`.
 
 use cargo_wtcache::toml::basic_string;
 
