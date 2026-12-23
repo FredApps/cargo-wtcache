@@ -2,6 +2,7 @@ mod harness;
 
 use harness::*;
 use std::collections::BTreeSet;
+use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -346,4 +347,205 @@ fn prune_keeps_the_path_file_of_a_worktree_it_could_not_empty() {
 
     sb.tool(&sb.root, ["prune"]).success();
     assert!(!wt.exists(), "{} is still there", wt.display());
+}
+
+fn repo_path_file(entry: &Entry) -> PathBuf {
+    entry.repo_dir().join("path")
+}
+
+fn assert_records(file: &Path, dir: &Path) {
+    let contents = fs::read_to_string(file).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
+    assert!(
+        same_path(Path::new(&contents), dir),
+        "{} holds {contents:?}, not {}",
+        file.display(),
+        dir.display()
+    );
+}
+
+fn repo_folder(sb: &Sandbox, name: &str, clone: Option<&str>) -> PathBuf {
+    let repo_dir = sb.cache.join(name);
+    write(
+        &repo_dir
+            .join("build")
+            .join("debug")
+            .join("deps")
+            .join("dep.rlib"),
+        "",
+    );
+    if let Some(clone) = clone {
+        write(&repo_dir.join("path"), clone);
+    }
+    let wt = repo_dir.join("wt").join("fedcba9876543210");
+    write(
+        &wt.join("path"),
+        sb.root.join("removed-worktree").to_str().unwrap(),
+    );
+    write(&wt.join("units"), "");
+    repo_dir
+}
+
+#[test]
+fn clean_deletes_this_worktrees_isolated_build() {
+    let repo = FakeRepo::new("clean-isolated");
+    let sb = &repo.sandbox;
+    write(
+        &repo.b.join(".cargo").join("config.toml"),
+        "[alias]\nib = \"build\"\n",
+    );
+    sb.tool(&repo.a, ["build"]).success();
+    sb.tool(&repo.b, ["build"]).success();
+    sb.tool(&repo.b, ["ib"]).success();
+    let a = entry_for(&sb.cache, &repo.a);
+    let b = entry_for(&sb.cache, &repo.b);
+    assert!(
+        has_files(&b.isolated_dir()),
+        "the alias didn't build in isolated/"
+    );
+    let a_files = recorded_files(&a);
+    let dep_files = dependency_files(&a);
+    assert!(repo.app(&repo.b).exists());
+
+    sb.tool(&repo.b, ["clean"]).success();
+
+    assert!(!has_files(&b.isolated_dir()), "isolated/ still holds files");
+    assert_all_exist(&a_files);
+    assert_all_exist(&dep_files);
+    assert!(repo.app(&repo.b).exists(), "./target must be untouched");
+}
+
+#[test]
+fn every_build_records_the_main_clone_in_the_repo_folder() {
+    let repo = FakeRepo::new("repo-path");
+    let sb = &repo.sandbox;
+
+    sb.tool(&repo.b, ["build"]).success();
+    let file = repo_path_file(&entry_for(&sb.cache, &repo.b));
+    assert_records(&file, &repo.a);
+
+    fs::remove_file(&file).unwrap();
+    sb.tool(&repo.a, ["build"]).success();
+    assert_records(&file, &repo.a);
+}
+
+#[test]
+fn a_build_outside_git_records_its_package_dir_in_the_repo_folder() {
+    let sb = Sandbox::new("repo-path-standalone");
+    let by_manifest = sb.root.join("by-manifest");
+    let by_dash_c = sb.root.join("by-dash-c");
+    write_plain_package(&by_manifest, "manifest");
+    write_plain_package(&by_dash_c, "dash-c");
+    let manifest = by_manifest.join("Cargo.toml");
+    let args = [
+        OsStr::new("build"),
+        OsStr::new("--manifest-path"),
+        manifest.as_os_str(),
+    ];
+    sb.tool(&sb.root, args).success();
+    // `-C` is unstable in cargo: a fake cargo stands in.
+    let fake = sb.fake_cargo(&sb.root.join("fake-bin"));
+    run(sb
+        .tool_command(&sb.root, ["-C", by_dash_c.to_str().unwrap(), "build"])
+        .env("CARGO", &fake))
+    .success();
+
+    for dir in [&by_manifest, &by_dash_c] {
+        let entry = entry_for(&sb.cache, dir);
+        assert_records(&repo_path_file(&entry), &entry.worktree);
+        assert_records(&repo_path_file(&entry), dir);
+    }
+}
+
+#[test]
+fn prune_keeps_the_shared_build_while_the_main_clone_exists() {
+    // The space reaches every path the tool writes and reads back.
+    let repo = FakeRepo::new("prune keeps build");
+    let sb = &repo.sandbox;
+    sb.tool(&repo.b, ["build"]).success();
+    let b = entry_for(&sb.cache, &repo.b);
+    let dep_files = dependency_files(&b);
+
+    sb.tool(&repo.b, ["clean"]).success();
+    remove_worktree(&repo, &repo.b);
+    sb.tool(&sb.root, ["prune"]).success();
+
+    assert!(!b.dir.exists(), "{} is still there", b.dir.display());
+    assert_all_exist(&dep_files);
+    assert!(repo_path_file(&b).exists(), "<repo>/path was deleted");
+    let out = sb.tool(&repo.a, ["build", "-v"]).success();
+    assert!(fresh(&out.stderr, DEP), "{out}");
+}
+
+#[test]
+fn prune_keeps_a_repo_folder_that_does_not_record_its_main_clone() {
+    // Made by a version that didn't write `<repo>/path`: whether its clone is gone is unknown.
+    let sb = Sandbox::new("prune-unrecorded");
+    let unrecorded = repo_folder(&sb, "app-0123456789abcdef", None);
+    let empty = repo_folder(&sb, "app-1123456789abcdef", Some(""));
+    let builds: BTreeSet<PathBuf> = [&unrecorded, &empty]
+        .into_iter()
+        .flat_map(|repo_dir| files_under(&repo_dir.join("build")))
+        .collect();
+
+    sb.tool(&sb.root, ["prune"]).success();
+
+    for repo_dir in [&unrecorded, &empty] {
+        let wt = repo_dir.join("wt").join("fedcba9876543210");
+        assert!(!wt.exists(), "{} is still there", wt.display());
+    }
+    assert_all_exist(&builds);
+}
+
+#[test]
+fn prune_never_treats_a_lossily_read_path_as_gone() {
+    // U+FFFD means the path was not valid UTF-8, so checking it would test another path.
+    let sb = Sandbox::new("prune-lossy");
+    let lossy = sb.root.join("gone\u{FFFD}");
+    let lossy = lossy.to_str().unwrap();
+    let removed = sb.root.join("removed-clone");
+    let lossy_worktree = repo_folder(&sb, "app-0123456789abcdef", Some(removed.to_str().unwrap()));
+    write(
+        &lossy_worktree
+            .join("wt")
+            .join("fedcba9876543210")
+            .join("path"),
+        lossy,
+    );
+    let lossy_clone = repo_folder(&sb, "app-1123456789abcdef", Some(lossy));
+    fs::remove_dir_all(lossy_clone.join("wt").join("fedcba9876543210")).unwrap();
+    let before = files_under(&sb.cache);
+
+    sb.tool(&sb.root, ["prune"]).success();
+
+    assert_eq!(files_under(&sb.cache), before);
+}
+
+#[cfg(unix)]
+#[test]
+fn prune_keeps_the_path_file_of_a_repo_folder_it_could_not_empty() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let sb = Sandbox::new("prune-stranded-repo");
+    let removed = sb.root.join("removed-clone");
+    let repo_dir = repo_folder(&sb, "app-0123456789abcdef", Some(removed.to_str().unwrap()));
+    let stuck = repo_dir.join("build").join("stuck");
+    write(&stuck.join("file"), "");
+    let set_mode = |mode| fs::set_permissions(&stuck, fs::Permissions::from_mode(mode)).unwrap();
+    set_mode(0o555);
+    // Root ignores permissions, so the failing deletion can't be forced.
+    if fs::write(stuck.join("probe"), "").is_ok() {
+        set_mode(0o755);
+        return;
+    }
+
+    // The outcome is not checked: the spec doesn't say how a failed deletion is reported.
+    sb.tool(&sb.root, ["prune"]);
+    let path_kept = repo_dir.join("path").exists();
+    // Restored before asserting so a failure doesn't leave a folder the next run can't wipe.
+    set_mode(0o755);
+    // Without `path` the leftover would look made by an older version and never be pruned.
+    assert!(path_kept, "the stranded repo folder lost its path file");
+
+    sb.tool(&sb.root, ["prune"]).success();
+    assert!(!repo_dir.exists(), "{} is still there", repo_dir.display());
 }

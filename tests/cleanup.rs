@@ -168,3 +168,13 @@ fn user_folders_in_a_misconfigured_root_are_not_repo_folders() {
         );
     }
 }
+
+#[test]
+fn a_worktree_whose_path_was_read_lossily_is_left_alone() {
+    // U+FFFD stands in for bytes that weren't UTF-8, so the real folder may still exist.
+    let dir = scratch_dir("cleanup-lossy-path");
+    let wt = dir.join("wt");
+    fs::create_dir(&wt).unwrap();
+    fs::write(wt.join("path"), dir.join("gone\u{FFFD}").to_str().unwrap()).unwrap();
+    assert!(!is_dead(&wt));
+}
