@@ -1,6 +1,6 @@
 mod common;
 
-use cargo_wtcache::cleanup::{is_dead, matches, may_delete};
+use cargo_wtcache::cleanup::{is_dead, is_repo_folder, matches, may_delete};
 use cargo_wtcache::records::UnitRecord;
 use common::scratch_dir;
 use std::ffi::OsStr;
@@ -126,4 +126,45 @@ fn a_worktree_without_a_path_file_is_left_alone() {
     // It may be mid-creation by a launcher that hasn't written the file yet.
     let wt = scratch_dir("cleanup-no-path");
     assert!(!is_dead(&wt));
+}
+
+#[test]
+fn a_worktree_with_an_empty_path_file_is_left_alone() {
+    let wt = scratch_dir("cleanup-empty-path");
+    fs::write(wt.join("path"), "").unwrap();
+    assert!(!is_dead(&wt));
+}
+
+fn folder_with(scratch: &str, name: &str, subfolders: &[&str]) -> PathBuf {
+    let dir = scratch_dir(scratch).join(name);
+    for sub in subfolders {
+        fs::create_dir_all(dir.join(sub)).unwrap();
+    }
+    dir
+}
+
+#[test]
+fn a_key_named_folder_with_build_and_wt_is_a_repo_folder() {
+    for name in ["app-0123456789abcdef", "0123456789abcdef"] {
+        assert!(
+            is_repo_folder(&folder_with("cleanup-repo-folder", name, &["build", "wt"])),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn user_folders_in_a_misconfigured_root_are_not_repo_folders() {
+    // A cache root set to e.g. `~/code` may hold the user's own folders.
+    for (name, subfolders) in [
+        ("projects", &["build", "wt"][..]),
+        ("app-0123456789abcdef", &["wt"][..]),
+        ("app-0123456789abcdef", &["build"][..]),
+        ("app-0123456789ABCDEF", &["build", "wt"][..]),
+    ] {
+        assert!(
+            !is_repo_folder(&folder_with("cleanup-user-folder", name, subfolders)),
+            "{name} with {subfolders:?}"
+        );
+    }
 }

@@ -267,3 +267,83 @@ fn odd_records_delete_nothing_they_do_not_own() {
     assert_all_exist(&survivors);
     assert_all_exist(&dep_files);
 }
+
+#[cfg(unix)]
+#[test]
+fn prune_deletes_links_in_a_dead_worktrees_folders_but_not_their_targets() {
+    let repo = built_repo("prune-link");
+    let sb = &repo.sandbox;
+    let b = entry_for(&sb.cache, &repo.b);
+    let out_dir = units(&b)
+        .into_iter()
+        .find(|unit| !unit.out_dir_env.is_empty())
+        .expect("the build script's unit records its OUT_DIR")
+        .out_dir_env;
+    let link = Path::new(&out_dir).parent().unwrap().join("link");
+    let target = sb.root.join("linked");
+    let kept = target.join("kept");
+    write(&kept, "");
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+
+    remove_worktree(&repo, &repo.b);
+    sb.tool(&sb.root, ["prune"]).success();
+
+    assert!(kept.exists(), "the link was followed");
+    assert!(
+        fs::symlink_metadata(&link).is_err(),
+        "the link is still there"
+    );
+}
+
+#[test]
+fn prune_leaves_user_folders_in_a_misconfigured_root_alone() {
+    let sb = Sandbox::new("prune-misconfigured");
+    let user = sb.cache.join("projects");
+    let lookalike = sb.cache.join("app-0123456789abcdef");
+    for dir in [&user, &lookalike] {
+        fs::create_dir_all(dir.join("wt")).unwrap();
+        write(&dir.join("notes.txt"), "");
+    }
+    fs::create_dir_all(user.join("build")).unwrap();
+    let before = files_under(&sb.cache);
+
+    sb.tool(&sb.root, ["prune"]).success();
+
+    assert_eq!(files_under(&sb.cache), before);
+    for dir in [user.join("wt"), user.join("build"), lookalike.join("wt")] {
+        assert!(dir.is_dir(), "{} was deleted", dir.display());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn prune_keeps_the_path_file_of_a_worktree_it_could_not_empty() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let sb = Sandbox::new("prune-stranded");
+    let repo_dir = sb.cache.join("app-0123456789abcdef");
+    fs::create_dir_all(repo_dir.join("build")).unwrap();
+    let wt = repo_dir.join("wt").join("fedcba9876543210");
+    write(&wt.join("path"), sb.root.join("removed").to_str().unwrap());
+    write(&wt.join("units"), "");
+    let stuck = wt.join("stuck");
+    write(&stuck.join("file"), "");
+    let set_mode = |mode| fs::set_permissions(&stuck, fs::Permissions::from_mode(mode)).unwrap();
+    set_mode(0o555);
+    // Root ignores permissions, so the failing deletion can't be forced.
+    if fs::write(stuck.join("probe"), "").is_ok() {
+        set_mode(0o755);
+        return;
+    }
+
+    // The outcome is not checked: the spec doesn't say how a failed deletion is reported.
+    sb.tool(&sb.root, ["prune"]);
+    let path_kept = wt.join("path").exists();
+    // Restored before asserting so a failure doesn't leave a folder the next run can't wipe.
+    set_mode(0o755);
+    // Without `path` the leftover would look mid-creation and never be pruned.
+    assert!(path_kept, "the stranded worktree lost its path file");
+
+    sb.tool(&sb.root, ["prune"]).success();
+    assert!(!wt.exists(), "{} is still there", wt.display());
+}
