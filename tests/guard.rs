@@ -466,3 +466,134 @@ fn commented_out_key_does_not_count() {
         "# build.rustc-workspace-wrapper = \"/w\"\n"
     ));
 }
+
+// ---- more TOML forms (step 2b) ----------------------------------------------------------
+
+#[test]
+fn inline_build_table() {
+    assert!(config_sets_wrapper(
+        "build = { rustc-workspace-wrapper = \"/w\" }\n"
+    ));
+    assert!(config_sets_wrapper(
+        "build = { jobs = 4, rustc-workspace-wrapper = '/w' }\n"
+    ));
+}
+
+#[test]
+fn quoted_key_under_build_table() {
+    assert!(config_sets_wrapper(
+        "[build]\n\"rustc-workspace-wrapper\" = \"/w\"\n"
+    ));
+    assert!(config_sets_wrapper(
+        "[build]\n'rustc-workspace-wrapper' = \"/w\"\n"
+    ));
+}
+
+#[test]
+fn quoted_parts_of_a_dotted_key() {
+    assert!(config_sets_wrapper(
+        "build.\"rustc-workspace-wrapper\" = \"/w\"\n"
+    ));
+    assert!(config_sets_wrapper(
+        "\"build\".\"rustc-workspace-wrapper\" = \"/w\"\n"
+    ));
+    assert!(config_sets_wrapper(
+        "\"build\".rustc-workspace-wrapper = \"/w\"\n"
+    ));
+}
+
+#[test]
+fn quoted_table_header() {
+    assert!(config_sets_wrapper(
+        "[\"build\"]\nrustc-workspace-wrapper = \"/w\"\n"
+    ));
+    assert!(config_sets_wrapper(
+        "[\"build\"]\n\"rustc-workspace-wrapper\" = \"/w\"\n"
+    ));
+}
+
+#[test]
+fn new_forms_with_empty_values_are_unset() {
+    for contents in [
+        "build = { rustc-workspace-wrapper = \"\" }\n",
+        "build = { jobs = 4, rustc-workspace-wrapper = '' }\n",
+        "[build]\n\"rustc-workspace-wrapper\" = \"\"\n",
+        "build.\"rustc-workspace-wrapper\" = ''\n",
+        "\"build\".\"rustc-workspace-wrapper\" = \"\"\n",
+        "[\"build\"]\nrustc-workspace-wrapper = \"\"\n",
+    ] {
+        assert!(!config_sets_wrapper(contents), "{contents:?}");
+    }
+}
+
+#[test]
+fn key_in_an_inline_table_of_another_table_does_not_count() {
+    for contents in [
+        "env = { rustc-workspace-wrapper = \"/w\" }\n",
+        "[alias]\nbuild = { rustc-workspace-wrapper = \"/w\" }\n",
+        "[target.x86_64-unknown-linux-gnu]\nbuild = { rustc-workspace-wrapper = \"/w\" }\n",
+        "build = { rustc-wrapper = \"sccache\" }\n",
+    ] {
+        assert!(!config_sets_wrapper(contents), "{contents:?}");
+    }
+}
+
+#[test]
+fn quoted_forms_in_another_table_do_not_count() {
+    for contents in [
+        "[\"alias\"]\nbuild.rustc-workspace-wrapper = \"/w\"\n",
+        "[env]\n\"rustc-workspace-wrapper\" = \"/w\"\n",
+        "[alias]\n\"build\".\"rustc-workspace-wrapper\" = \"/w\"\n",
+    ] {
+        assert!(!config_sets_wrapper(contents), "{contents:?}");
+    }
+}
+
+#[test]
+fn one_quoted_key_containing_a_dot_is_not_the_build_table() {
+    // TOML: a quoted key is a single key, so this names a top-level key "build.rustc-…".
+    assert!(!config_sets_wrapper(
+        "\"build.rustc-workspace-wrapper\" = \"/w\"\n"
+    ));
+}
+
+#[test]
+fn new_forms_in_a_config_file() {
+    let d = Dirs::new("file-new-forms");
+    let file = d.write(
+        &d.start,
+        ".cargo/config.toml",
+        "build = { rustc-workspace-wrapper = \"/w\" }\n",
+    );
+    assert_eq!(
+        d.find(&["build"], &[]),
+        Some(WrapperSource::ConfigFile(file))
+    );
+}
+
+#[test]
+fn new_forms_in_config_args() {
+    let d = Dirs::new("arg-new-forms");
+    for value in [
+        "build = { rustc-workspace-wrapper = \"/w\" }",
+        "build.\"rustc-workspace-wrapper\"=\"/w\"",
+        "\"build\".\"rustc-workspace-wrapper\"='/w'",
+    ] {
+        assert_eq!(
+            d.find(&["--config", value, "build"], &[]),
+            Some(WrapperSource::ConfigArg(value.into())),
+            "{value}"
+        );
+    }
+}
+
+#[test]
+fn new_forms_in_config_args_with_empty_values_are_unset() {
+    let d = Dirs::new("arg-new-forms-empty");
+    for value in [
+        "build = { rustc-workspace-wrapper = \"\" }",
+        "build.\"rustc-workspace-wrapper\"=''",
+    ] {
+        assert_eq!(d.find(&["--config", value, "build"], &[]), None, "{value}");
+    }
+}

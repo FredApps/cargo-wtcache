@@ -456,3 +456,31 @@ fn non_utf8_args_are_preserved() {
     assert_eq!(r.manifest_path, Some(PathBuf::from(manifest)));
     assert_eq!(r.class, Class::Shared);
 }
+
+// ---- clippy --explain (step 2b) ---------------------------------------------------------
+
+#[test]
+fn clippy_explain_passes_through_verbatim() {
+    // The real `cargo clippy --explain <lint>` prints the lint's documentation.
+    for args in [
+        &["clippy", "--explain", "needless_return"][..],
+        &["+nightly", "clippy", "--explain", "needless_return"],
+        &["-q", "clippy", "--explain", "needless_return"],
+    ] {
+        let r = via_cargo(args);
+        assert_eq!(r.class, Class::PassThrough, "{args:?}");
+        assert_eq!(r.args, os(args), "{args:?}");
+    }
+}
+
+#[test]
+fn clippy_explain_after_double_dash_is_not_pass_through() {
+    assert_eq!(
+        class_of(&["clippy", "--", "--explain", "needless_return"]),
+        Class::Clippy
+    );
+    assert_eq!(
+        class_of(&["clippy", "--", "--explain=needless_return"]),
+        Class::Clippy
+    );
+}
