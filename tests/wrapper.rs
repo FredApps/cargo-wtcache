@@ -256,6 +256,23 @@ fn rustc_copy_that_cannot_record_is_a_clear_error() {
 }
 
 #[test]
+fn rustc_copy_given_an_out_dir_with_a_newline_is_a_clear_error() {
+    let sb = Sandbox::new("wrapper-rustc-newline-out-dir");
+    let (_, copy) = install_in_worktree_folder(&sb, "rustc");
+    let compiler = sb.fake_cargo(&sb.root.join("compiler"));
+
+    let out = run(sb.command(&copy, &sb.root).arg(&compiler).args([
+        "--crate-name",
+        "tiny",
+        "--out-dir=/o\nther",
+    ]))
+    .failure();
+
+    assert!(out.stderr.contains("cargo-wtcache:"), "{out}");
+    assert!(!was_run(&compiler));
+}
+
+#[test]
 fn rustc_copy_that_cannot_create_the_incremental_folder_is_a_clear_error() {
     let sb = Sandbox::new("wrapper-rustc-cannot-redirect");
     let (worktree_folder, copy) = install_in_worktree_folder(&sb, "rustc");

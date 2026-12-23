@@ -162,7 +162,7 @@ fn probes_are_unchanged() {
 #[test]
 fn unit_line_from_cargos_args() {
     assert_eq!(
-        unit_line(&os(LIB_ARGS), None).as_deref(),
+        unit_line(&os(LIB_ARGS), None).unwrap().as_deref(),
         Some("app\t-c82f41ec4708e271\t/c/build/debug/deps\t\n")
     );
 }
@@ -170,7 +170,9 @@ fn unit_line_from_cargos_args() {
 #[test]
 fn unit_line_with_out_dir_env() {
     assert_eq!(
-        unit_line(&os(LIB_ARGS), Some(OsStr::new(OUT_DIR))).as_deref(),
+        unit_line(&os(LIB_ARGS), Some(OsStr::new(OUT_DIR)))
+            .unwrap()
+            .as_deref(),
         Some(
             "app\t-c82f41ec4708e271\t/c/build/debug/deps\t/c/build/debug/build/app-51f39670bd46f502/out\n"
         )
@@ -180,7 +182,9 @@ fn unit_line_with_out_dir_env() {
 #[test]
 fn unit_line_with_empty_out_dir_env() {
     assert_eq!(
-        unit_line(&os(LIB_ARGS), Some(OsStr::new(""))).as_deref(),
+        unit_line(&os(LIB_ARGS), Some(OsStr::new("")))
+            .unwrap()
+            .as_deref(),
         Some("app\t-c82f41ec4708e271\t/c/build/debug/deps\t\n")
     );
 }
@@ -196,7 +200,7 @@ fn unit_line_from_attached_forms() {
         "--out-dir=/c/build/debug/build/app-d8fab0523563343c",
     ];
     assert_eq!(
-        unit_line(&os(&args), None).as_deref(),
+        unit_line(&os(&args), None).unwrap().as_deref(),
         Some(
             "build_script_build\t-d8fab0523563343c\t/c/build/debug/build/app-d8fab0523563343c\t\n"
         )
@@ -216,7 +220,9 @@ fn unit_line_without_extra_filename() {
         "/c/build/debug/deps",
     ];
     assert_eq!(
-        unit_line(&os(&args), Some(OsStr::new(OUT_DIR))).as_deref(),
+        unit_line(&os(&args), Some(OsStr::new(OUT_DIR)))
+            .unwrap()
+            .as_deref(),
         Some("app\t\t/c/build/debug/deps\t/c/build/debug/build/app-51f39670bd46f502/out\n")
     );
 }
@@ -232,36 +238,37 @@ fn no_unit_line_without_out_dir() {
         "-o",
         "/c/elsewhere/libapp.rlib",
     ];
-    assert_eq!(unit_line(&os(&args), None), None);
+    assert_eq!(unit_line(&os(&args), None).unwrap(), None);
 }
 
 #[test]
 fn no_unit_line_for_cargos_target_probe() {
-    assert_eq!(unit_line(&os(PROBE_ARGS), Some(OsStr::new(OUT_DIR))), None);
+    assert_eq!(
+        unit_line(&os(PROBE_ARGS), Some(OsStr::new(OUT_DIR))).unwrap(),
+        None
+    );
 }
 
 #[test]
-fn no_unit_line_when_a_field_has_a_tab_or_newline() {
+fn a_field_with_a_tab_or_newline_is_an_error() {
     for out_dir in ["/c/build\tdir/deps", "/c/build\ndir/deps"] {
-        assert_eq!(unit_line(&lib_args_with_out_dir(out_dir), None), None);
+        assert!(unit_line(&lib_args_with_out_dir(out_dir), None).is_err());
     }
-    assert_eq!(
-        unit_line(&os(LIB_ARGS), Some(OsStr::new("/c/out\tdir"))),
-        None
-    );
-    assert_eq!(
-        unit_line(&os(LIB_ARGS), Some(OsStr::new("/c/out\ndir"))),
-        None
-    );
+    for out_dir_env in ["/c/out\tdir", "/c/out\ndir"] {
+        assert!(unit_line(&os(LIB_ARGS), Some(OsStr::new(out_dir_env))).is_err());
+    }
 }
 
 #[test]
 fn no_unit_line_without_crate_name() {
-    assert_eq!(unit_line(&os(&["-vV"]), Some(OsStr::new(OUT_DIR))), None);
-    let without_name: Vec<&str> = LIB_ARGS[2..].to_vec();
-    assert_eq!(unit_line(&os(&without_name), None), None);
     assert_eq!(
-        unit_line(&os(&["app/src/lib.rs", "--crate-name"]), None),
+        unit_line(&os(&["-vV"]), Some(OsStr::new(OUT_DIR))).unwrap(),
+        None
+    );
+    let without_name: Vec<&str> = LIB_ARGS[2..].to_vec();
+    assert_eq!(unit_line(&os(&without_name), None).unwrap(), None);
+    assert_eq!(
+        unit_line(&os(&["app/src/lib.rs", "--crate-name"]), None).unwrap(),
         None
     );
 }
@@ -274,7 +281,7 @@ fn unit_line_writes_non_utf8_paths_lossily() {
     let args = lib_args_with_out_dir(OsStr::from_bytes(b"/c/build/\xffdeps"));
     let out_dir_env = OsStr::from_bytes(b"/c/\xfeout");
     assert_eq!(
-        unit_line(&args, Some(out_dir_env)).as_deref(),
+        unit_line(&args, Some(out_dir_env)).unwrap().as_deref(),
         Some("app\t-c82f41ec4708e271\t/c/build/\u{FFFD}deps\t/c/\u{FFFD}out\n")
     );
 }
