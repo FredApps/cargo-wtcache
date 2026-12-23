@@ -157,6 +157,7 @@ const ID: &str = "22a24b24dada38af";
 fn worktree_paths_on_unix() {
     let expected = WorktreePaths {
         build_dir: PathBuf::from("/c/my-repo-15e871f4b121395a/build"),
+        repo_path_file: PathBuf::from("/c/my-repo-15e871f4b121395a/path"),
         path_file: PathBuf::from("/c/my-repo-15e871f4b121395a/wt/22a24b24dada38af/path"),
         generation_file: PathBuf::from(
             "/c/my-repo-15e871f4b121395a/wt/22a24b24dada38af/generation",

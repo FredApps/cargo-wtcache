@@ -33,8 +33,8 @@ On a 721-crate workspace (one machine, dev profile):
 | Command | What it does |
 |---|---|
 | `cargo wtcache <cargo command> [args]` | Runs cargo with the shared cache |
-| `cargo wtcache clean` | Deletes this worktree's own builds, incremental data and temp files; shared dependencies stay |
-| `cargo wtcache prune` | Deletes the data of worktrees that no longer exist |
+| `cargo wtcache clean` | Deletes this worktree's own builds, incremental data, temp files and its separate build folder (used by `nextest`, `fix`, etc.); shared dependencies stay |
+| `cargo wtcache prune` | Deletes the data of worktrees that no longer exist, and a repo's whole folder, shared builds included, once its main clone is gone |
 
 Which commands share the cache:
 
@@ -53,9 +53,11 @@ One build dir per repo is passed to cargo with `--config build.build-dir=...`. E
 `$CARGO_WTCACHE_DIR` if set, otherwise `cargo-wtcache` inside the OS cache folder: `$XDG_CACHE_HOME` or `~/.cache` on Linux, `~/Library/Caches` on macOS, `%LOCALAPPDATA%` on Windows. One folder per repo:
 
 - `<repo>/build/`: the shared build dir.
+- `<repo>/path`: the main clone's path.
 - `<repo>/wt/<id>/`: one worktree's incremental data, temp files and wrapper copy.
+- `<repo>/wt/<id>/isolated/`: the worktree's separate build folder.
 
-Shared dependency builds are never deleted automatically: every toolchain update or `Cargo.lock` change adds a new set. Deleting `<repo>/build` (or the whole cache folder) is always safe and costs one dependency rebuild.
+`prune` keeps `build/` while the repo's main clone exists, so the next worktree reuses its dependencies. Otherwise shared dependency builds are never deleted automatically: every toolchain update or `Cargo.lock` change adds a new set. Deleting `<repo>/build` (or the whole cache folder) is always safe and costs one dependency rebuild.
 
 ## Known limits
 

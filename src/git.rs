@@ -29,7 +29,8 @@ pub fn worktree_of(dir: &Path) -> Result<Option<Worktree>> {
             stderr.trim()
         )));
     }
-    // The paths only name cache entries, so a lossy reading is enough.
+    // The paths name cache entries, so a lossy reading is enough; `cleanup::is_dead` never
+    // checks a path that lost bytes.
     let stdout = String::from_utf8_lossy(&output.stdout);
     let mut lines = stdout.lines();
     match (lines.next(), lines.next()) {

@@ -28,12 +28,18 @@ pub fn launch(args: &[OsString]) -> Never {
 fn run_cargo(route: &Route) -> Never {
     let current_dir = current_dir()?;
     let start_dir = start_dir(route, &current_dir);
-    let (repo_key, worktree_root) = match git::worktree_of(&start_dir)? {
-        Some(worktree) => (key::repo_key(&worktree.main_clone), worktree.root),
+    let (repo_key, worktree_root, main_clone) = match git::worktree_of(&start_dir)? {
+        Some(worktree) => (
+            key::repo_key(&worktree.main_clone),
+            worktree.root,
+            worktree.main_clone,
+        ),
         // Explicitly named, so built through the cache, under its own key.
-        None if route.manifest_path.is_some() || route.dir.is_some() => {
-            (key::standalone_key(&start_dir), start_dir.clone())
-        }
+        None if route.manifest_path.is_some() || route.dir.is_some() => (
+            key::standalone_key(&start_dir),
+            start_dir.clone(),
+            start_dir.clone(),
+        ),
         None => return exec(plain_cargo(route)),
     };
     if route.class != Class::Isolated {
@@ -46,7 +52,7 @@ fn run_cargo(route: &Route) -> Never {
     let generation =
         cache::read_generation(&layout::generation_file(&root, &repo_key, &worktree_id))?;
     let paths = layout::worktree_paths(&root, &repo_key, &worktree_id, generation, os);
-    cache::prepare(&paths, &worktree_root)?;
+    cache::prepare(&paths, &worktree_root, &main_clone)?;
     exec(cargo_command(route, &paths)?)
 }
 

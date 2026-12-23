@@ -4,10 +4,11 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-pub fn prepare(paths: &WorktreePaths, worktree_root: &Path) -> Result<()> {
+pub fn prepare(paths: &WorktreePaths, worktree_root: &Path, main_clone: &Path) -> Result<()> {
     create_dir(&paths.build_dir)?;
     create_dir(&paths.isolated_dir)?;
-    record_worktree_root(&paths.path_file, worktree_root)?;
+    record_path(&paths.repo_path_file, main_clone)?;
+    record_path(&paths.path_file, worktree_root)?;
     install_wrappers(&[&paths.rustc_wrapper, &paths.clippy_wrapper])
 }
 
@@ -38,13 +39,13 @@ pub fn write_generation(file: &Path, generation: u32) -> Result<()> {
         .map_err(|e| cannot_write(file, e))
 }
 
-fn record_worktree_root(path_file: &Path, worktree_root: &Path) -> Result<()> {
-    let root = worktree_root.to_string_lossy();
-    if fs::read_to_string(path_file).is_ok_and(|recorded| recorded == root) {
+fn record_path(path_file: &Path, path: &Path) -> Result<()> {
+    let path = path.to_string_lossy();
+    if fs::read_to_string(path_file).is_ok_and(|recorded| recorded == path) {
         return Ok(());
     }
-    replace_file(path_file, root.as_bytes(), |temp| {
-        fs::write(temp, root.as_bytes())
+    replace_file(path_file, path.as_bytes(), |temp| {
+        fs::write(temp, path.as_bytes())
     })
     .map_err(|e| cannot_write(path_file, e))
 }

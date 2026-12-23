@@ -5,6 +5,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+
+- `cargo wtcache clean` also deletes the worktree's separate build folder; the next `nextest`, `fix` or `clippy --fix` run there rebuilds its dependencies.
+
+### Fixed
+
+- `cargo wtcache prune` no longer deletes the shared build dir while the repo's main clone exists. Repo folders created by 0.1.x are kept until the next build in that repo; folders of repos deleted before then must be deleted by hand.
+
 ## [0.1.2] - 2026-12-23
 
 ### Changed

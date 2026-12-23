@@ -43,10 +43,12 @@ pub(crate) const GENERATION_FILE: &str = "generation";
 pub(crate) const INCREMENTAL_DIR: &str = "incremental";
 pub(crate) const UNITS_FILE: &str = "units";
 pub(crate) const TMP_DIR: &str = "tmp";
+pub(crate) const ISOLATED_DIR: &str = "isolated";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorktreePaths {
     pub build_dir: PathBuf,
+    pub repo_path_file: PathBuf,
     pub path_file: PathBuf,
     pub generation_file: PathBuf,
     pub rustc_wrapper: PathBuf,
@@ -70,13 +72,14 @@ pub fn worktree_paths(
     let exe = if os == Os::Windows { ".exe" } else { "" };
     WorktreePaths {
         build_dir: root.join(repo_key).join(BUILD_DIR),
+        repo_path_file: root.join(repo_key).join(PATH_FILE),
         path_file: worktree.join(PATH_FILE),
         generation_file: generation_file(root, repo_key, worktree_id),
         rustc_wrapper: wrappers.join(format!("rustc{exe}")),
         clippy_wrapper: wrappers.join(format!("clippy-driver{exe}")),
         incremental_dir: worktree.join(INCREMENTAL_DIR),
         units_file: worktree.join(UNITS_FILE),
-        isolated_dir: worktree.join("isolated"),
+        isolated_dir: worktree.join(ISOLATED_DIR),
     }
 }
 

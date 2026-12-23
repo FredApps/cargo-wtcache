@@ -2,8 +2,8 @@
 //! dir layout, which is going to change.
 
 use crate::layout::{
-    BUILD_DIR, GENERATION_FILE, INCREMENTAL_DIR, PATH_FILE, TMP_DIR, UNITS_FILE, WORKTREES_DIR,
-    is_generation_dir, worktree_dir,
+    BUILD_DIR, GENERATION_FILE, INCREMENTAL_DIR, ISOLATED_DIR, PATH_FILE, TMP_DIR, UNITS_FILE,
+    WORKTREES_DIR, is_generation_dir, worktree_dir,
 };
 use crate::records::{UnitRecord, parse_units};
 use crate::{Error, Result, cache, key};
@@ -33,11 +33,15 @@ pub fn matches(record: &UnitRecord, file_name: &OsStr) -> bool {
             .contains(&format!("{}{}", record.name, record.extra_filename))
 }
 
-/// Only a worktree folder known to be gone counts: without a readable `path` file the entry
-/// may be mid-creation, and a folder that can't be checked may still exist.
-pub fn is_dead(worktree_dir: &Path) -> bool {
-    match fs::read_to_string(worktree_dir.join(PATH_FILE)) {
-        Ok(path) if !path.is_empty() => matches!(Path::new(&path).try_exists(), Ok(false)),
+/// Only a folder known to be gone counts: without a readable `path` file the entry may be
+/// mid-creation or made by a version that didn't record it, and a folder that can't be checked
+/// may still exist. U+FFFD replaced bytes git printed that weren't UTF-8, so checking that path
+/// would check a different one.
+pub fn is_dead(dir: &Path) -> bool {
+    match fs::read_to_string(dir.join(PATH_FILE)) {
+        Ok(path) if !path.is_empty() && !path.contains('\u{FFFD}') => {
+            matches!(Path::new(&path).try_exists(), Ok(false))
+        }
         _ => false,
     }
 }
@@ -69,7 +73,11 @@ pub(crate) fn clean(root: &Path, repo_key: &str, worktree_id: &str) -> Result<St
             units_file.display()
         ))
     })?;
-    freed += remove(&worktree.join(INCREMENTAL_DIR)) + remove(&worktree.join(TMP_DIR));
+    // Only this worktree builds in `isolated/`, in a target dir this tool chose, so all of it goes.
+    freed += [INCREMENTAL_DIR, TMP_DIR, ISOLATED_DIR]
+        .into_iter()
+        .map(|dir| remove(&worktree.join(dir)))
+        .sum::<u64>();
     let current = format!("g{generation}");
     freed += entries(&worktree)
         .filter(|path| {
@@ -79,7 +87,8 @@ pub(crate) fn clean(root: &Path, repo_key: &str, worktree_id: &str) -> Result<St
         .map(|old| remove(&old))
         .sum::<u64>();
     Ok(format!(
-        "cleaned this worktree's own crates, incremental data and temp files: {freed} bytes freed"
+        "cleaned this worktree's own crates, incremental data, temp files and separate build folder: \
+         {freed} bytes freed"
     ))
 }
 
@@ -90,27 +99,41 @@ pub(crate) fn prune(root: &Path) -> String {
         let build_dir = repo.join(BUILD_DIR);
         for worktree in entries(&all_worktrees).filter(|dir| is_dead(dir)) {
             freed += delete_records(&worktree, &build_dir);
-            // `path` goes last: without it a half-deleted worktree is never retried.
-            freed += entries(&worktree)
-                .filter(|entry| !entry.ends_with(PATH_FILE))
-                .map(|entry| remove(&entry))
-                .sum::<u64>();
-            if entries(&worktree).all(|entry| entry.ends_with(PATH_FILE)) {
-                freed += remove(&worktree);
-            }
+            freed += remove_dead(&worktree, &[PATH_FILE]);
             if !worktree.exists() {
                 worktrees += 1;
             }
         }
-        if entries(&all_worktrees).next().is_none() {
-            freed += remove(&repo);
-            repos += 1;
+        // While the main clone exists more worktrees are coming, and they reuse `build/`.
+        if is_dead(&repo) && entries(&all_worktrees).next().is_none() {
+            // A half-deleted repo folder is retried only while `is_repo_folder` still sees it.
+            freed += remove_dead(&repo, &[BUILD_DIR, WORKTREES_DIR, PATH_FILE]);
+            if !repo.exists() {
+                repos += 1;
+            }
         }
     }
     if worktrees == 0 && repos == 0 {
         return "nothing to prune: every cached worktree still exists".to_owned();
     }
     format!("pruned {worktrees} worktree(s) and {repos} repo folder(s): {freed} bytes freed")
+}
+
+/// `last` goes after everything else, in order, each only once everything before it is gone:
+/// without `path` a half-deleted folder is never retried.
+fn remove_dead(dir: &Path, last: &[&str]) -> u64 {
+    let mut freed = 0;
+    for i in 0..=last.len() {
+        let doomed = |entry: &PathBuf| !last[i..].iter().any(|name| entry.ends_with(name));
+        freed += entries(dir)
+            .filter(doomed)
+            .map(|entry| remove(&entry))
+            .sum::<u64>();
+        if entries(dir).any(|entry| doomed(&entry)) {
+            return freed;
+        }
+    }
+    freed + remove(dir)
 }
 
 /// A missing `units` file means nothing was recorded.
