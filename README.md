@@ -29,7 +29,7 @@ cargo wtcache prune        # delete data of worktrees that no longer exist
 - Needs Cargo 1.91 or newer (`build.build-dir`).
 - **One lock per profile:** while one worktree compiles, the others wait. A dependency rebuild after a `Cargo.lock` change blocks every worktree for its whole duration. Tests release the lock while they run.
 - Path dependencies inside a worktree but excluded from the workspace are shared and can go stale.
-- It relies on how Cargo hashes the workspace wrapper path, which isn't documented. A weekly nightly CI run watches for changes.
+- It relies on how Cargo hashes the workspace wrapper path, which isn't documented and could change in a future Cargo.
 - Keep the cache and the worktrees on the same filesystem: Cargo hardlinks outputs into `./target` and copies them otherwise.
 - Refuses to run if you already set a workspace wrapper (`RUSTC_WORKSPACE_WRAPPER` or `build.rustc-workspace-wrapper`).
 - Shared dependency builds are never deleted automatically: every toolchain update or `Cargo.lock` change adds a new set. Deleting `<cache>/<repo>/build` (or the whole cache folder) is always safe and costs one dependency rebuild.
