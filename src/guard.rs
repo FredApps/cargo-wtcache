@@ -97,129 +97,20 @@ fn config_file_wrapper(
         .map(WrapperSource::ConfigFile)
 }
 
-/// A line-based reading of the TOML: enough for `[build]` tables, dotted and
-/// quoted keys, and inline tables written on one line.
+/// A deliberate line check, not a TOML parser: it covers `[build]` tables, dotted keys, quoted
+/// keys and inline tables alike. The key under an unrelated table is a false positive, accepted
+/// because the refusal names where it was found and such configs are not realistic.
 pub fn config_sets_wrapper(contents: &str) -> bool {
-    // Cargo accepts a leading UTF-8 BOM, which `str::trim` does not remove.
-    let contents = contents.strip_prefix('\u{feff}').unwrap_or(contents);
-    let mut table = Vec::new();
-    for line in contents.lines().map(str::trim) {
-        if line.starts_with('#') {
-            continue;
-        } else if let Some(header) = line.strip_prefix('[') {
-            // `[[array]]` headers too; whatever follows the key is ignored.
-            let header = header.trim_start_matches('[');
-            table = parse_key(header).map(|(key, _)| key).unwrap_or_default();
-        } else if let Some((key, value)) = parse_key_value(line)
-            && sets_wrapper(&[table.as_slice(), &key].concat(), value)
-        {
-            return true;
-        }
-    }
-    false
-}
-
-const WRAPPER_KEY: [&str; 2] = ["build", "rustc-workspace-wrapper"];
-
-fn sets_wrapper(key: &[String], value: &str) -> bool {
-    if key == WRAPPER_KEY {
-        return !is_empty_string(value);
-    }
-    let leads_to_wrapper =
-        key.len() < WRAPPER_KEY.len() && key.iter().zip(WRAPPER_KEY).all(|(a, b)| a == b);
-    match value.strip_prefix('{') {
-        Some(body) if leads_to_wrapper => inline_table_entries(body)
-            .into_iter()
-            .any(|(sub_key, value)| sets_wrapper(&[key, &sub_key].concat(), value)),
-        _ => false,
-    }
-}
-
-/// `body` starts after the table's `{`.
-fn inline_table_entries(mut body: &str) -> Vec<(Vec<String>, &str)> {
-    let mut entries = Vec::new();
-    while let Some((key, value)) = parse_key_value(body) {
-        let end = value_end(value);
-        entries.push((key, &value[..end]));
-        match value[end..].strip_prefix(',') {
-            Some(rest) => body = rest,
-            None => break,
-        }
-    }
-    entries
-}
-
-fn value_end(value: &str) -> usize {
-    let mut depth = 0usize;
-    let mut quote = None;
-    let mut escaped = false;
-    for (i, c) in value.char_indices() {
-        match quote {
-            Some(_) if escaped => escaped = false,
-            Some('"') if c == '\\' => escaped = true,
-            Some(q) if c == q => quote = None,
-            Some(_) => {}
-            None => match c {
-                ',' | '}' if depth == 0 => return i,
-                '"' | '\'' => quote = Some(c),
-                '[' | '{' => depth += 1,
-                ']' | '}' => depth = depth.saturating_sub(1),
-                _ => {}
-            },
-        }
-    }
-    value.len()
-}
-
-/// The returned value keeps any text after it.
-fn parse_key_value(line: &str) -> Option<(Vec<String>, &str)> {
-    let (key, rest) = parse_key(line)?;
-    Some((key, rest.strip_prefix('=')?.trim_start()))
-}
-
-fn parse_key(s: &str) -> Option<(Vec<String>, &str)> {
-    let mut parts = Vec::new();
-    let mut rest = s;
-    loop {
-        let (part, after) = parse_key_part(rest.trim_start())?;
-        parts.push(part);
-        rest = after.trim_start();
-        match rest.strip_prefix('.') {
-            Some(after_dot) => rest = after_dot,
-            None => return Some((parts, rest)),
-        }
-    }
-}
-
-fn parse_key_part(s: &str) -> Option<(String, &str)> {
-    if let Some(quoted) = s.strip_prefix('"') {
-        parse_basic_string(quoted)
-    } else if let Some(quoted) = s.strip_prefix('\'') {
-        let (part, rest) = quoted.split_once('\'')?;
-        Some((part.to_owned(), rest))
-    } else {
-        let is_bare = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
-        let end = s.find(|c| !is_bare(c)).unwrap_or(s.len());
-        (end > 0).then(|| (s[..end].to_owned(), &s[end..]))
-    }
-}
-
-/// `s` starts after the opening `"`. An escape keeps just the escaped character: exact
-/// for `\"` and `\\`, the only escapes that matter for the keys looked for here.
-fn parse_basic_string(s: &str) -> Option<(String, &str)> {
-    let mut contents = String::new();
-    let mut chars = s.char_indices();
-    while let Some((i, c)) = chars.next() {
-        match c {
-            '"' => return Some((contents, &s[i + 1..])),
-            '\\' => contents.push(chars.next()?.1),
-            c => contents.push(c),
-        }
-    }
-    None
-}
-
-fn is_empty_string(value: &str) -> bool {
-    (value.starts_with("\"\"") && !value.starts_with("\"\"\""))
-        || (value.starts_with("''") && !value.starts_with("'''"))
+    contents.lines().any(|line| {
+        let line = line.split_once('#').map_or(line, |(code, _)| code);
+        line.split_once("rustc-workspace-wrapper")
+            .and_then(|(_, after)| {
+                let after = after.strip_prefix(['"', '\'']).unwrap_or(after);
+                after.trim_start().strip_prefix('=')
+            })
+            .is_some_and(|value| {
+                let value = value.trim();
+                !(value.is_empty() || value.starts_with("\"\"") || value.starts_with("''"))
+            })
+    })
 }

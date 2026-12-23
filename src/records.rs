@@ -43,12 +43,16 @@ fn redirect(arg: &OsStr, prefix: &str, dir: &Path) -> OsString {
     arg
 }
 
-/// The `units` line for a compiler call, or `None` if it builds nothing to record or a field
-/// can't be written as a tab-separated line.
-pub fn unit_line(args: &[OsString], out_dir_env: Option<&OsStr>) -> Option<String> {
-    let name = flag_values(args, "--crate-name", "--crate-name=").next()?;
+/// The `units` line for a compiler call, or `None` if it builds nothing to record. A field that
+/// can't be written as a tab-separated line is an error: skipping the record would leak data.
+pub fn unit_line(args: &[OsString], out_dir_env: Option<&OsStr>) -> Result<Option<String>, String> {
+    let Some(name) = flag_values(args, "--crate-name", "--crate-name=").next() else {
+        return Ok(None);
+    };
     // Cargo's target probes name a crate but have no out dir and produce nothing.
-    let out_dir = flag_values(args, "--out-dir", "--out-dir=").next()?;
+    let Some(out_dir) = flag_values(args, "--out-dir", "--out-dir=").next() else {
+        return Ok(None);
+    };
     let extra_filename = flag_values(args, "-C", "-C")
         .find_map(|value| strip_prefix(value, "extra-filename="))
         .unwrap_or_default();
@@ -59,10 +63,12 @@ pub fn unit_line(args: &[OsString], out_dir_env: Option<&OsStr>) -> Option<Strin
         out_dir_env.unwrap_or_default(),
     ]
     .map(OsStr::to_string_lossy);
-    if fields.iter().any(|field| field.contains(['\t', '\n'])) {
-        return None;
+    if let Some(field) = fields.iter().find(|field| field.contains(['\t', '\n'])) {
+        return Err(format!(
+            "cannot record the unit: {field:?} contains a tab or newline"
+        ));
     }
-    Some(format!("{}\n", fields.join("\t")))
+    Ok(Some(format!("{}\n", fields.join("\t"))))
 }
 
 /// Values of `flag` given as two args, or as one arg starting with `attached`.

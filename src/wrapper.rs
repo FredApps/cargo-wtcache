@@ -58,7 +58,9 @@ fn prepare(rustc_args: &[OsString]) -> Result<Vec<OsString>> {
         })?;
     }
     let out_dir_env = env::var_os("OUT_DIR");
-    if let Some(line) = records::unit_line(rustc_args, out_dir_env.as_deref()) {
+    if let Some(line) =
+        records::unit_line(rustc_args, out_dir_env.as_deref()).map_err(Error::new)?
+    {
         append(&outputs.units_file, &line)?;
     }
     Ok(args)
